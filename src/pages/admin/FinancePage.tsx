@@ -6,6 +6,12 @@ import { AdminModal } from "./AdminModal";
 import type { FinanceEntryRecord, FinanceEntryType } from "../../lib/financeEntries";
 import type { FinanceRecurringRecord, RecurringFrequency } from "../../lib/financeRecurring";
 import { deriveAutoFinanceEntries, type AutoFinanceEntry } from "../../lib/accounting/autoFinanceEntries";
+import {
+  EXPENSE_CATEGORIES_EN,
+  EXPENSE_CATEGORIES_MN,
+  INCOME_CATEGORIES_EN,
+  INCOME_CATEGORIES_MN,
+} from "../../lib/accounting/financeCategories";
 import { computeDiscountStats } from "../../lib/discountStats";
 
 /** Manual financeEntries record or a display-only row derived from the journal. */
@@ -31,10 +37,12 @@ interface RecurringFormState {
   startDate: string;
 }
 
-const INCOME_CATEGORIES_MN = ["Борлуулалт", "Вэб захиалга", "Бөөний борлуулалт", "Бусад орлого"];
-const EXPENSE_CATEGORIES_MN = ["Түүхий эд", "Цалин", "Түрээс", "Тээвэр", "Маркетинг", "Сав баглаа", "Бусад зарлага"];
-const INCOME_CATEGORIES_EN = ["Sales", "Web orders", "Wholesale", "Other income"];
-const EXPENSE_CATEGORIES_EN = ["Raw materials", "Salary", "Rent", "Logistics", "Marketing", "Packaging", "Other expense"];
+/** Keeps an entry's existing category selectable when it is not in the preset list (older entries). */
+function withCurrentCategory(options: string[], current: string): string[] {
+  const value = current.trim();
+  return value && !options.includes(value) ? [value, ...options] : options;
+}
+
 
 const MONTH_NAMES_MN = [
   "1-р сар", "2-р сар", "3-р сар", "4-р сар", "5-р сар", "6-р сар",
@@ -63,6 +71,7 @@ export default function FinancePage({ ctx }: { ctx: AdminCtx }) {
     financeRecurring,
     journalEntries,
     orders,
+    allOrders,
     sales,
     directSales,
     customerTransactions,
@@ -99,8 +108,8 @@ export default function FinancePage({ ctx }: { ctx: AdminCtx }) {
   // Automated rows posted by the double-entry journal (online orders, wholesale
   // transfers, direct/POS sales) merged with manually recorded entries.
   const autoEntries = useMemo(
-    () => deriveAutoFinanceEntries((journalEntries ?? []) as any[]),
-    [journalEntries],
+    () => deriveAutoFinanceEntries((journalEntries ?? []) as any[], { orders: allOrders ?? orders, sales }),
+    [journalEntries, allOrders, orders, sales],
   );
 
   const allEntries = useMemo<LedgerRow[]>(
@@ -649,7 +658,7 @@ export default function FinancePage({ ctx }: { ctx: AdminCtx }) {
               <button
                 type="button"
                 className={`finance-type-toggle-btn ${entryModal.type === "income" ? "active income" : ""}`}
-                onClick={() => setEntryModal({ ...entryModal, type: "income" })}
+                onClick={() => entryModal.type !== "income" && setEntryModal({ ...entryModal, type: "income", category: "" })}
                 disabled={modalSaving}
               >
                 <ArrowUpCircle size={16} />
@@ -658,7 +667,7 @@ export default function FinancePage({ ctx }: { ctx: AdminCtx }) {
               <button
                 type="button"
                 className={`finance-type-toggle-btn ${entryModal.type === "expense" ? "active expense" : ""}`}
-                onClick={() => setEntryModal({ ...entryModal, type: "expense" })}
+                onClick={() => entryModal.type !== "expense" && setEntryModal({ ...entryModal, type: "expense", category: "" })}
                 disabled={modalSaving}
               >
                 <ArrowDownCircle size={16} />
@@ -693,19 +702,16 @@ export default function FinancePage({ ctx }: { ctx: AdminCtx }) {
 
             <label className="admin-field">
               <span>{mn ? "Ангилал" : "Category"}</span>
-              <input
-                type="text"
-                list="finance-category-suggestions"
+              <select
                 value={entryModal.category}
                 onChange={(e) => setEntryModal({ ...entryModal, category: e.target.value })}
-                placeholder={mn ? "Ж: Түүхий эд, Борлуулалт..." : "e.g. Raw materials, Sales..."}
                 disabled={modalSaving}
-              />
-              <datalist id="finance-category-suggestions">
-                {categorySuggestions.map((cat) => (
-                  <option key={cat} value={cat} />
+              >
+                <option value="">{mn ? "— Ангилал сонгох —" : "— Select category —"}</option>
+                {withCurrentCategory(categorySuggestions, entryModal.category).map((cat) => (
+                  <option key={cat} value={cat}>{cat}</option>
                 ))}
-              </datalist>
+              </select>
             </label>
 
             <label className="admin-field">
@@ -826,7 +832,7 @@ export default function FinancePage({ ctx }: { ctx: AdminCtx }) {
               <button
                 type="button"
                 className={`finance-type-toggle-btn ${recurringForm.type === "income" ? "active income" : ""}`}
-                onClick={() => setRecurringForm({ ...recurringForm, type: "income" })}
+                onClick={() => recurringForm.type !== "income" && setRecurringForm({ ...recurringForm, type: "income", category: "" })}
                 disabled={recurringSaving}
               >
                 <ArrowUpCircle size={16} />
@@ -835,7 +841,7 @@ export default function FinancePage({ ctx }: { ctx: AdminCtx }) {
               <button
                 type="button"
                 className={`finance-type-toggle-btn ${recurringForm.type === "expense" ? "active expense" : ""}`}
-                onClick={() => setRecurringForm({ ...recurringForm, type: "expense" })}
+                onClick={() => recurringForm.type !== "expense" && setRecurringForm({ ...recurringForm, type: "expense", category: "" })}
                 disabled={recurringSaving}
               >
                 <ArrowDownCircle size={16} />
@@ -890,22 +896,21 @@ export default function FinancePage({ ctx }: { ctx: AdminCtx }) {
 
             <label className="admin-field">
               <span>{mn ? "Ангилал" : "Category"}</span>
-              <input
-                type="text"
-                list="finance-recurring-category-suggestions"
+              <select
                 value={recurringForm.category}
                 onChange={(e) => setRecurringForm({ ...recurringForm, category: e.target.value })}
-                placeholder={mn ? "Ж: Түрээс, Цалин, Интернет..." : "e.g. Rent, Salary, Internet..."}
                 disabled={recurringSaving}
-              />
-              <datalist id="finance-recurring-category-suggestions">
-                {(recurringForm.type === "expense"
-                  ? (mn ? EXPENSE_CATEGORIES_MN : EXPENSE_CATEGORIES_EN)
-                  : (mn ? INCOME_CATEGORIES_MN : INCOME_CATEGORIES_EN)
+              >
+                <option value="">{mn ? "— Ангилал сонгох —" : "— Select category —"}</option>
+                {withCurrentCategory(
+                  recurringForm.type === "expense"
+                    ? (mn ? EXPENSE_CATEGORIES_MN : EXPENSE_CATEGORIES_EN)
+                    : (mn ? INCOME_CATEGORIES_MN : INCOME_CATEGORIES_EN),
+                  recurringForm.category,
                 ).map((cat) => (
-                  <option key={cat} value={cat} />
+                  <option key={cat} value={cat}>{cat}</option>
                 ))}
-              </datalist>
+              </select>
             </label>
 
             <label className="admin-field">

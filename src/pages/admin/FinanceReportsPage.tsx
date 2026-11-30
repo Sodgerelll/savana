@@ -101,6 +101,8 @@ export default function FinanceReportsPage({ ctx }: { ctx: AdminCtx }) {
     financeWeeklyKpis,
     saveWeeklyKpi,
     orders,
+    allOrders,
+    sales,
     directSales,
     customerTransactions,
     journalEntries,
@@ -123,12 +125,12 @@ export default function FinanceReportsPage({ ctx }: { ctx: AdminCtx }) {
   // Manual entries + automated rows derived from posted journal entries — the
   // dashboards below report on the combined stream.
   const combinedEntries = useMemo(() => {
-    const auto = deriveAutoFinanceEntries(ledgerEntries);
+    const auto = deriveAutoFinanceEntries(ledgerEntries, { orders: allOrders ?? orders, sales });
     return [
       ...(financeEntries as FinanceEntryRecord[]).map((e) => ({ ...e, auto: false })),
       ...auto.map((e) => ({ ...e, recurringId: null })),
     ];
-  }, [financeEntries, ledgerEntries]);
+  }, [financeEntries, ledgerEntries, allOrders, orders, sales]);
 
   const yearEntries = useMemo(
     () => combinedEntries.filter((e) => e.date.startsWith(yearPrefix)),

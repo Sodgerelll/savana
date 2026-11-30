@@ -1,5 +1,6 @@
 import { ACCOUNT_CODES } from "./chartOfAccounts";
 import type { JournalEntryRecord } from "./journalQueries";
+import { incomeCategoryLabel, incomeChannelOf, type IncomeChannel } from "./financeCategories";
 
 /**
  * A display-only income/expense row derived from a posted journal entry, so
@@ -37,11 +38,44 @@ const NON_CASH_PNL: Record<string, { type: "income" | "expense"; mn: string; en:
   [ACCOUNT_CODES.LOSS_ON_ASSET_DISPOSAL]: { type: "expense", mn: "Үндсэн хөрөнгө хассаны гарз", en: "Loss on asset disposal" },
 };
 
-const REVENUE_CATEGORY: Record<string, { mn: string; en: string }> = {
-  [ACCOUNT_CODES.REVENUE_ONLINE]: { mn: "Вэб захиалга", en: "Web orders" },
-  [ACCOUNT_CODES.REVENUE_WHOLESALE]: { mn: "Бөөний борлуулалт", en: "Wholesale" },
-  [ACCOUNT_CODES.REVENUE_DIRECT]: { mn: "Борлуулалт", en: "Sales" },
+/** Revenue accounts and the income category used when the source document says no more. */
+const REVENUE_FALLBACK: Record<string, IncomeChannel> = {
+  [ACCOUNT_CODES.REVENUE_ONLINE]: "website",
+  [ACCOUNT_CODES.REVENUE_WHOLESALE]: "agent",
+  [ACCOUNT_CODES.REVENUE_DIRECT]: "other",
 };
+
+/** The documents a revenue entry points back to, so its income is filed by sales channel. */
+export interface IncomeSources {
+  orders?: ReadonlyArray<{ id: string; source?: string | null }> | null;
+  sales?: ReadonlyArray<{ id: string; channel?: string | null }> | null;
+}
+
+type ChannelResolver = (entry: JournalEntryRecord, accountCode: string) => IncomeChannel;
+
+function channelResolver(sources: IncomeSources | undefined): ChannelResolver {
+  const orderSource = new Map((sources?.orders ?? []).map((o) => [o.id, o.source ?? null]));
+  const saleChannel = new Map((sources?.sales ?? []).map((s) => [s.id, s.channel ?? null]));
+
+  return (entry, accountCode) => {
+    switch (entry.sourceType) {
+      case "order":
+        // Storefront checkouts and chat orders (source messenger/instagram) share this collection.
+        return orderSource.has(entry.sourceId) ? incomeChannelOf(orderSource.get(entry.sourceId)) : "website";
+      case "sale":
+        return saleChannel.has(entry.sourceId) ? incomeChannelOf(saleChannel.get(entry.sourceId)) : "other";
+      case "transfer":
+      case "customerTransaction":
+        // Goods handed to resellers and partner customers, settled at their price.
+        return "agent";
+      case "directSale":
+        // The quick counter sale — one product sold on the spot.
+        return "factoryStore";
+      default:
+        return REVENUE_FALLBACK[accountCode] ?? "other";
+    }
+  };
+}
 
 function entryDate(entry: JournalEntryRecord): string | null {
   const raw = entry.date ?? entry.createdAt;
@@ -60,20 +94,24 @@ function entryDate(entry: JournalEntryRecord): string | null {
  * COGS / inventory / VAT movements are intentionally skipped — they belong to
  * the trial balance, not the cash-style ledger.
  */
-export function deriveAutoFinanceEntries(journalEntries: JournalEntryRecord[]): AutoFinanceEntry[] {
+export function deriveAutoFinanceEntries(
+  journalEntries: JournalEntryRecord[],
+  sources?: IncomeSources,
+): AutoFinanceEntry[] {
   const rows: AutoFinanceEntry[] = [];
+  const channelOf = channelResolver(sources);
 
   for (const entry of journalEntries) {
     const date = entryDate(entry);
     if (!date) continue;
 
-    for (const code of Object.keys(REVENUE_CATEGORY)) {
+    for (const code of Object.keys(REVENUE_FALLBACK)) {
       let net = 0;
       for (const line of entry.lines) {
         if (line.accountCode === code) net += line.credit - line.debit;
       }
       if (net === 0) continue;
-      const category = REVENUE_CATEGORY[code];
+      const category = incomeCategoryLabel(channelOf(entry, code));
       rows.push({
         id: `auto-${entry.id}-${code}`,
         type: net > 0 ? "income" : "expense",
