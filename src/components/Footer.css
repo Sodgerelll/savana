@@ -129,6 +129,42 @@
   color: var(--color-text);
 }
 
+/* Public visit counts */
+.visitor-stats {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem 1.25rem;
+  flex-wrap: wrap;
+  font-size: var(--fs-xs);
+  color: var(--color-text);
+}
+
+.visitor-stats-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--color-accent);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-weight: 600;
+}
+
+.visitor-stats-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.35rem;
+}
+
+.visitor-stats-label {
+  opacity: 0.75;
+}
+
+.visitor-stats-value {
+  font-weight: 600;
+  color: var(--color-heading);
+  font-variant-numeric: tabular-nums;
+}
+
 .footer-bottom-links {
   display: flex;
   align-items: center;
@@ -171,6 +207,10 @@
   .footer-bottom .container {
     flex-direction: column;
     text-align: center;
+  }
+
+  .visitor-stats {
+    justify-content: center;
   }
 }
 
