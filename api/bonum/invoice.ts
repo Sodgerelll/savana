@@ -12,12 +12,18 @@
 // through the Admin SDK, since a shopper can no longer write payment fields at all.
 //
 // Idempotent: an order that already has an invoice gets the same one back.
+//
+// This is also where a storefront order gets its number (ORD-YYMMDD-NNN): the browser
+// saves it without one, since only the server may advance the shared daily counter
+// (api/_lib/orderNumber.ts). The number is issued before Bonum is asked, so an order whose
+// invoice fails still has one, and is returned with the error for the checkout to show.
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { bonumCallbackUrl, bonumPost } from './_client.js';
 import { getAdminFirestore } from './_firebaseAdmin.js';
 import { identifyCaller } from '../_lib/callerIdentity.js';
 import { notifyNewOrder } from '../_lib/pushNotify.js';
+import { assignOrderNumber } from '../_lib/orderNumber.js';
 import {
   OrderPricingError,
   asFulfillment,
@@ -83,6 +89,9 @@ export default async function handler(req: any, res: any): Promise<void> {
     return;
   }
 
+  // Known once issued, so a failure after that point can still tell the shopper their number.
+  let orderNumber: string | undefined;
+
   try {
     const db = await dbPromise;
     const orderRef = db.collection('orders').doc(orderId);
@@ -113,19 +122,21 @@ export default async function handler(req: any, res: any): Promise<void> {
       return;
     }
 
+    orderNumber = await assignOrderNumber(db, orderRef);
+    const issuedNumber = orderNumber;
+
     const pricing = priceWebOrder(
       data.items,
       await loadOrderPricingInputs(db, data.items, new Date()),
       asFulfillment(data.fulfillment),
     );
-    const orderNumber = String(data.orderNumber ?? orderId);
 
     const invoice = await bonumPost<BonumInvoiceResponse>('/bonum-gateway/ecommerce/invoices', {
       amount: pricing.totals.grandTotal,
       // The document id doubles as the Bonum transactionId, which is how the payment
       // webhook finds this order again.
       transactionId: orderId,
-      description: `${orderNumber} · web`,
+      description: `${issuedNumber} · web`,
       callback: bonumCallbackUrl(),
       expiresIn: INVOICE_TTL_SECONDS,
     });
@@ -178,7 +189,7 @@ export default async function handler(req: any, res: any): Promise<void> {
       return {
         invoiceId: invoice.invoiceId,
         followUpLink: invoice.followUpLink,
-        orderNumber,
+        orderNumber: issuedNumber,
         items: pricing.items,
         totals: pricing.totals,
       };
@@ -191,10 +202,10 @@ export default async function handler(req: any, res: any): Promise<void> {
     res.status(200).json(result);
   } catch (err) {
     if (err instanceof OrderPricingError) {
-      res.status(err.code === 'ALREADY_PAID' ? 409 : 400).json({ error: err.message, code: err.code });
+      res.status(err.code === 'ALREADY_PAID' ? 409 : 400).json({ error: err.message, code: err.code, orderNumber });
       return;
     }
     await logError({ source: 'payment', action: 'bonum/invoice', message: 'could not raise the Bonum invoice', error: err, context: { orderId } });
-    res.status(500).json({ error: 'Нэхэмжлэх үүсгэж чадсангүй. Дахин оролдоно уу.' });
+    res.status(500).json({ error: 'Нэхэмжлэх үүсгэж чадсангүй. Дахин оролдоно уу.', orderNumber });
   }
 }

@@ -61,7 +61,7 @@ export const CHAT_TOOLS = [
           properties: {
             orderNumber: {
               type: 'string',
-              description: 'Захиалгын дугаар, жишээ ORD-2026-00123.',
+              description: 'Захиалгын дугаар, жишээ ORD-261129-001.',
             },
           },
           required: ['orderNumber'],
@@ -397,7 +397,7 @@ export async function runTool(
         const mine = context.ownOrders ? await context.ownOrders() : [];
 
         if (mine.length === 0) {
-          return { text: 'Захиалгын дугаараа бичиж өгнө үү (жишээ: ORD-260819-AB12CD).' };
+          return { text: 'Захиалгын дугаараа бичиж өгнө үү (жишээ: ORD-261129-001).' };
         }
 
         const lines = mine.map((order) => {

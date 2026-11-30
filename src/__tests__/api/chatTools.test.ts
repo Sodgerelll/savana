@@ -76,7 +76,7 @@ beforeEach(() => {
 function placedOrder(overrides: Record<string, unknown> = {}) {
   return {
     id: "order-1",
-    orderNumber: "ORD-260819-ABC123",
+    orderNumber: "ORD-260819-004",
     subtotal: 17_600,
     shippingFee: 8000,
     grandTotal: 25_600,
@@ -190,14 +190,14 @@ describe("check_order without a number", () => {
     // Scoped to the thread rather than to a phone or a name: order numbers run
     // in sequence, so any lookup a stranger could type would leak someone else's.
     const ownOrders = vi.fn(async () => [
-      { orderNumber: "ORD-260819-AAA111", status: "paid", grandTotal: 21_200 },
-      { orderNumber: "ORD-260818-BBB222", status: "delivered", grandTotal: 8_800 },
+      { orderNumber: "ORD-260819-001", status: "paid", grandTotal: 21_200 },
+      { orderNumber: "ORD-260818-002", status: "delivered", grandTotal: 8_800 },
     ]);
 
     const result = await runTool(TOOL_NAMES.CHECK_ORDER, {}, context({ ownOrders }));
 
-    expect(result.text).toContain("ORD-260819-AAA111");
-    expect(result.text).toContain("ORD-260818-BBB222");
+    expect(result.text).toContain("ORD-260819-001");
+    expect(result.text).toContain("ORD-260818-002");
     expect(result.text).toContain("21,200₮");
   });
 
@@ -241,7 +241,7 @@ describe("confirm_order", () => {
     const result = await runTool(TOOL_NAMES.CONFIRM_ORDER, details, context({ placeOrder }));
 
     expect(placeOrder).toHaveBeenCalledWith({ ...details, note: "" });
-    expect(result.text).toContain("ORD-260819-ABC123");
+    expect(result.text).toContain("ORD-260819-004");
     expect(result.text).toContain("25,600₮");
     expect(result.buttons).toEqual([
       { title: "Төлбөр төлөх", url: "https://ecommerce.bonum.mn/ecommerce?invoiceId=abc" },
@@ -405,7 +405,7 @@ describe("CHAT_TOOLS declarations", () => {
 
 describe("normalizeOrderNumber", () => {
   it("uppercases and trims", () => {
-    expect(normalizeOrderNumber("  ord-2026-00123 ")).toBe("ORD-2026-00123");
+    expect(normalizeOrderNumber("  ord-261129-001 ")).toBe("ORD-261129-001");
   });
 
   it("returns an empty string for nothing", () => {
@@ -596,7 +596,7 @@ describe("check_order", () => {
   });
 
   it("withholds the amount, which order numbers are too guessable to hand out", async () => {
-    // ORD-2026-00123 is one keystroke from ORD-2026-00124. Status is a nudge;
+    // ORD-261129-001 is one keystroke from ORD-261129-002. Status is a nudge;
     // what somebody paid is not something a stranger should be able to type in.
     const ctx = context({
       lookupOrder: async () => ({ orderNumber: "ORD-1", status: "delivering", grandTotal: 58000 }),

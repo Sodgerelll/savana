@@ -16,7 +16,6 @@ import {
   type Transaction,
 } from "firebase/firestore";
 import { auth, db } from "./firebase";
-import { documentNumberFromId } from "./documentNumbers";
 import {
   applyStockMovement,
   cogsForMovements,
@@ -245,13 +244,17 @@ export interface UpdateOrderAdminInput {
 }
 
 /**
- * Storefront checkouts cannot reserve a counter — that would need write access to
- * `counters/`, which only admins have — so the number is derived from the order's own
- * Firestore id instead. That is globally unique, unlike the random suffix this used to
- * append, which could collide silently.
+ * The invoice request failed. Carries the order number when the server had already issued
+ * one (it does so before asking Bonum), so the checkout can still show it.
  */
-function createOrderNumber(orderId: string): string {
-  return documentNumberFromId("ORD", orderId);
+class InvoiceRequestError extends Error {
+  readonly orderNumber: string;
+
+  constructor(message: string, orderNumber: string) {
+    super(message);
+    this.name = "InvoiceRequestError";
+    this.orderNumber = orderNumber;
+  }
 }
 
 /**
@@ -276,7 +279,10 @@ export async function requestOrderInvoice(orderId: string): Promise<OrderInvoice
 
   if (!res.ok) {
     const err = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-    throw new Error(String(err["error"] ?? `Bonum invoice failed: ${res.status}`));
+    throw new InvoiceRequestError(
+      String(err["error"] ?? `Bonum invoice failed: ${res.status}`),
+      typeof err["orderNumber"] === "string" ? err["orderNumber"] : "",
+    );
   }
 
   const data = (await res.json()) as Record<string, unknown>;
@@ -460,7 +466,6 @@ function deserializeOrder(snapshot: QueryDocumentSnapshot<DocumentData>): OrderR
 
 export async function createOrder(input: CreateOrderInput): Promise<CreatedOrder> {
   const orderRef = doc(collection(db, ORDERS_COLLECTION));
-  const orderNumber = createOrderNumber(orderRef.id);
 
   // Saved first, with no invoice: the browser may say what it wants to buy, but not what it
   // costs. The server then prices it from the catalogue, raises the Bonum invoice for that
@@ -478,8 +483,10 @@ export async function createOrder(input: CreateOrderInput): Promise<CreatedOrder
     paidAt: null,
   };
 
+  // No order number yet: numbers come from one daily counter shared by every channel
+  // (ORD-YYMMDD-NNN), which only the server may advance. api/bonum/invoice.ts issues it
+  // before raising the invoice, and hands it back below.
   await setDoc(orderRef, {
-    orderNumber,
     schemaVersion: ORDER_SCHEMA_VERSION,
     status: "new",
     source: "web" satisfies OrderSource,
@@ -506,14 +513,14 @@ export async function createOrder(input: CreateOrderInput): Promise<CreatedOrder
   } catch (error) {
     throw new OrderInvoiceError(
       orderRef.id,
-      orderNumber,
+      error instanceof InvoiceRequestError ? error.orderNumber : "",
       error instanceof Error ? error.message : "Bonum invoice failed.",
     );
   }
 
   return {
     id: orderRef.id,
-    orderNumber,
+    orderNumber: invoice.orderNumber,
     items: invoice.items,
     totals: invoice.totals,
     payment: {

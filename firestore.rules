@@ -332,9 +332,10 @@ service cloud.firestore {
       // fields below are pinned to their unpaid, invoice-less values, and there is no update
       // rule for the shopper at all — they used to be able to flip their own order to
       // "paid" without paying, and to attach any invoice id they liked.
+      // No `orderNumber` either: the server issues it from the shared daily counter when it
+      // raises the invoice (api/_lib/orderNumber.ts).
       allow create: if isSignedIn()
         && request.resource.data.keys().hasOnly([
-          "orderNumber",
           "schemaVersion",
           "status",
           "source",
@@ -582,9 +583,9 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // Counters (sequence generation) — only these documents are valid. Storefront order
-    // numbers are deliberately absent: a shopper must never be able to write here, so those
-    // are derived from the order's own document id instead (src/lib/documentNumbers.ts).
+    // Counters (sequence generation) — only these documents are valid. `counters/orders` is
+    // deliberately absent: order numbers (ORD-YYMMDD-NNN) are issued only by the server
+    // through the Admin SDK (api/_lib/orderNumber.ts), so no browser can bump the sequence.
     match /counters/{counterId} {
       allow read, write: if hasPrivilegedProfileRole()
         && counterId in [

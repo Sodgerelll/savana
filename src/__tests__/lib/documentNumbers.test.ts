@@ -21,7 +21,7 @@ vi.mock("firebase/firestore", () => ({
   }),
 }));
 
-import { documentNumberFromId, reserveDocumentNumber } from "../../lib/documentNumbers";
+import { reserveDocumentNumber } from "../../lib/documentNumbers";
 
 beforeEach(() => {
   for (const key of Object.keys(counters)) delete counters[key];
@@ -65,26 +65,5 @@ describe("reserveDocumentNumber", () => {
     counters.crmContacts = { lastNumber: 9999, year: new Date().getFullYear() };
 
     expect(await reserveDocumentNumber("crmContact")).toBe("HAR-10000");
-  });
-});
-
-describe("documentNumberFromId", () => {
-  it("ends with the tail of the document id, which is already globally unique", () => {
-    expect(documentNumberFromId("ORD", "abcdefGHIJKL")).toMatch(/^ORD-\d{6}-GHIJKL$/);
-  });
-
-  it("gives different documents different numbers", () => {
-    // The old random three-character suffix could repeat; a Firestore id cannot.
-    const a = documentNumberFromId("ORD", "aaaaaaaaaaaa");
-    const b = documentNumberFromId("ORD", "bbbbbbbbbbbb");
-    expect(a).not.toBe(b);
-  });
-
-  it("strips anything that is not a letter or digit", () => {
-    expect(documentNumberFromId("ORD", "ab-cd_ef")).toMatch(/^ORD-\d{6}-[A-Z0-9]+$/);
-  });
-
-  it("copes with a short id", () => {
-    expect(documentNumberFromId("ORD", "x7")).toMatch(/^ORD-\d{6}-X7$/);
   });
 });

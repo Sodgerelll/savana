@@ -24,7 +24,7 @@ const NOW = Date.parse("2026-08-25T12:00:00.000Z");
 
 function order(overrides: Record<string, unknown> = {}) {
   return {
-    orderNumber: "ORD-260825-AAA111",
+    orderNumber: "ORD-260825-001",
     payment: { status: "pending", invoiceId: "inv-1" },
     chat: { conversationId: "c1", channel: "facebook", externalUserId: "PSID-1" },
     createdAt: { toDate: () => new Date(NOW - 60_000) },

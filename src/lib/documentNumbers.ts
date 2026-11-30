@@ -65,27 +65,6 @@ function formatNumber(series: NumberSeries, value: number, year: number): string
  * *before* a caller opens the business transaction or batch that will use the number —
  * a Firestore transaction cannot read after it has written.
  */
-/**
- * A collision-free number for a document a *shopper* creates.
- *
- * Storefront checkouts cannot use a counter: reserving one means writing to `counters/`,
- * which only admins may do, and opening that up would let anyone bump the sequence. The
- * document's own Firestore id is already globally unique, so the number is derived from it
- * — unique without a shared write, and still readable and sortable by date.
- */
-export function documentNumberFromId(prefix: string, documentId: string): string {
-  const dateParts = new Intl.DateTimeFormat("en", {
-    timeZone: BUSINESS_TIME_ZONE,
-    year: "2-digit",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date());
-  const at = (type: string) => dateParts.find((part) => part.type === type)?.value ?? "00";
-
-  const suffix = documentId.replace(/[^A-Za-z0-9]/g, "").slice(-6).toUpperCase();
-  return `${prefix}-${at("year")}${at("month")}${at("day")}-${suffix}`;
-}
-
 export async function reserveDocumentNumber(name: NumberSeriesName): Promise<string> {
   const series: NumberSeries = NUMBER_SERIES[name];
   const currentYear = businessYear();

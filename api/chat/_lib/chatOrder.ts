@@ -13,6 +13,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { bonumCallbackUrl, bonumPost } from '../../bonum/_client.js';
 import { notifyNewOrder } from '../../_lib/pushNotify.js';
+import { reserveOrderNumber } from '../../_lib/orderNumber.js';
 import { discountedPrice, type StorefrontContext } from './buildPrompt.js';
 import type { ChatChannel } from './conversation.js';
 import { findCatalogueProduct, resolveVariant } from './catalogueMatch.js';
@@ -28,7 +29,6 @@ import {
 
 const ORDERS_COLLECTION = 'orders';
 const ORDER_SCHEMA_VERSION = 1;
-const BUSINESS_TIME_ZONE = 'Asia/Ulaanbaatar';
 const INVOICE_TTL_SECONDS = 3600;
 
 /** Mirrors OrderSource in src/lib/orders.ts, which firestore.rules also validates. */
@@ -96,20 +96,6 @@ export interface CreatedChatOrder {
   payUrl: string;
 }
 
-/** `ORD-YYMMDD-XXXXXX`, matching documentNumberFromId in src/lib/documentNumbers.ts. */
-export function orderNumberFromId(documentId: string, now: Date): string {
-  const parts = new Intl.DateTimeFormat('en', {
-    timeZone: BUSINESS_TIME_ZONE,
-    year: '2-digit',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(now);
-  const at = (type: string) => parts.find((part) => part.type === type)?.value ?? '00';
-  const suffix = documentId.replace(/[^A-Za-z0-9]/g, '').slice(-6).toUpperCase();
-
-  return `ORD-${at('year')}${at('month')}${at('day')}-${suffix}`;
-}
-
 /**
  * What delivery costs on this order. The shop's own answer to "how much is
  * delivery" promises it free above a threshold, so the same rule has to reach
@@ -133,7 +119,6 @@ export async function createChatOrder(
   }
 
   const ref = db.collection(ORDERS_COLLECTION).doc();
-  const orderNumber = orderNumberFromId(ref.id, now);
 
   const subtotal = input.items.reduce((sum, item) => sum + item.lineTotal, 0);
 
@@ -149,6 +134,11 @@ export async function createChatOrder(
   // stays outside the tax either way.
   const vatAmount = vatFor(subtotal, input.vatMode);
   const grandTotal = subtotal + shippingFee + (input.vatMode === 'added' ? vatAmount : 0);
+
+  // Same daily series as the storefront (api/_lib/orderNumber.ts). Reserved
+  // only once the order is known to be valid, so a refused basket burns no
+  // number; a failed invoice leaves a gap, never a duplicate.
+  const { orderNumber, sequence: orderSequence } = await reserveOrderNumber(db, now);
 
   // The invoice is raised before the order is written: an order that exists
   // with no way to pay for it is worse than one that was never created.
@@ -170,6 +160,7 @@ export async function createChatOrder(
 
   await ref.set({
     orderNumber,
+    orderSequence,
     schemaVersion: ORDER_SCHEMA_VERSION,
     status: 'new',
     source: CHANNEL_TO_SOURCE[input.channel] ?? 'messenger',

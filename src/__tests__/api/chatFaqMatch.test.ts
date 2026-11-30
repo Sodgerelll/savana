@@ -56,7 +56,7 @@ describe("matchFaq", () => {
   });
 
   it("stands aside when an order number is in the message", () => {
-    expect(matchFaq("ORD-2026-00123 хүргэлт хэдэн хоног вэ", FAQS, MID)).toBeNull();
+    expect(matchFaq("ORD-261129-001 хүргэлт хэдэн хоног вэ", FAQS, MID)).toBeNull();
   });
 
   it("stands aside for a long message carrying its own context", () => {

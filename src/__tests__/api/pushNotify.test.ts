@@ -16,7 +16,7 @@ import {
 } from "../../../api/_lib/pushNotify";
 
 const order = {
-  orderNumber: "ORD-261014-ABC123",
+  orderNumber: "ORD-261014-007",
   items: [{ quantity: 2 }, { quantity: 1 }],
   totals: { grandTotal: 45000 },
   customer: { fullName: "Бат", phoneNumber: "99112233" },
@@ -73,7 +73,7 @@ const configured = () => {
 describe("push payloads", () => {
   it("names the order, quantity and total — and nothing about the buyer", () => {
     const payload = newOrderPayload("o1", order);
-    expect(payload.body).toBe("ORD-261014-ABC123 · 3 ширхэг · 45,000₮");
+    expect(payload.body).toBe("ORD-261014-007 · 3 ширхэг · 45,000₮");
     expect(JSON.stringify(payload)).not.toMatch(/Бат|99112233|Хан-Уул/);
   });
 

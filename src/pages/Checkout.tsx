@@ -577,6 +577,8 @@ export default function Checkout() {
           current
             ? {
                 ...current,
+                // The first attempt may have failed before the server issued a number.
+                orderNumber: invoice.orderNumber || current.orderNumber,
                 items: invoice.items,
                 totals: invoice.totals,
                 payment: {
@@ -764,7 +766,7 @@ export default function Checkout() {
             <p>{copy.successText}</p>
             <div className="checkout-success-order">
               <span>{copy.orderNumber}</span>
-              <strong>{pendingOrder.orderNumber}</strong>
+              <strong>{pendingOrder.orderNumber || "—"}</strong>
             </div>
             <div className="checkout-success-totals">
               <span>{shippingLabel}</span>
@@ -1021,7 +1023,7 @@ export default function Checkout() {
                   <div className="checkout-payment-meta">
                     <div>
                       <span>{copy.paymentReference}</span>
-                      <strong>{pendingOrder.orderNumber}</strong>
+                      <strong>{pendingOrder.orderNumber || "—"}</strong>
                     </div>
                     <div>
                       <span>{copy.paymentAmount}</span>
