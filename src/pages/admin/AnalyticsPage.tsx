@@ -24,9 +24,12 @@ interface GaSummary {
   updatedAt: string;
 }
 
+/** api/analytics/charts.ts — GA4, refreshed at most every 10 minutes server-side. */
 interface GaChartData {
+  summary: GaSummary;
   trend: Array<{ date: string; sessions: number }>;
   devices: Array<{ device: string; sessions: number }>;
+  os: Array<{ os: string; sessions: number }>;
   channels: Array<{ channel: string; sessions: number }>;
   topPages: Array<{ path: string; pageviews: number }>;
   propertyId?: string;
@@ -72,16 +75,16 @@ async function adminFetch(url: string): Promise<Response> {
   if (currentUser) {
     headers.Authorization = `Bearer ${await currentUser.getIdToken()}`;
   }
-  return fetch(url, { headers });
+  return fetch(url, { headers, cache: "no-store" });
 }
 
-function useAnalyticsFetch<T>(url: string, options: { authorized?: boolean } = {}): FetchState<T> {
+/** Fetches once per mount (each time the menu opens); the server answers from its 10-minute cache. */
+function useAnalyticsFetch<T>(url: string): FetchState<T> {
   const [state, setState] = useState<FetchState<T>>({ status: "loading" });
-  const authorized = options.authorized === true;
 
   useEffect(() => {
     let cancelled = false;
-    (authorized ? adminFetch(url) : fetch(url))
+    adminFetch(url)
       .then(async (res) => {
         if (cancelled) return;
         if (res.status === 503) {
@@ -102,7 +105,7 @@ function useAnalyticsFetch<T>(url: string, options: { authorized?: boolean } = {
     return () => {
       cancelled = true;
     };
-  }, [url, authorized]);
+  }, [url]);
 
   return state;
 }
@@ -124,6 +127,12 @@ function deviceLabel(device: string, mn: boolean): string {
   if (key === "mobile") return "Гар утас";
   if (key === "tablet") return "Таблет";
   return "Бусад";
+}
+
+function osLabel(os: string, mn: boolean): string {
+  if (os === "Macintosh") return "macOS";
+  if (os === "(not set)") return mn ? "Тодорхойгүй" : "Unknown";
+  return os;
 }
 
 function channelLabel(channel: string, mn: boolean): string {
@@ -192,8 +201,7 @@ export default function AnalyticsPage({ ctx }: { ctx: AdminCtx }) {
   const { language } = ctx;
   const mn = language === "MN";
 
-  const summaryState = useAnalyticsFetch<GaSummary>("/api/analytics/summary");
-  const chartsState = useAnalyticsFetch<GaChartData>("/api/analytics/charts", { authorized: true });
+  const chartsState = useAnalyticsFetch<GaChartData>("/api/analytics/charts");
 
   const cards = [
     { icon: <CalendarDays size={18} />, label: mn ? "Өнөөдөр" : "Today", value: "today" as const },
@@ -202,14 +210,14 @@ export default function AnalyticsPage({ ctx }: { ctx: AdminCtx }) {
     { icon: <Activity size={18} />, label: mn ? "Энэ жил" : "This year", value: "thisYear" as const },
   ];
 
-  const isUnconfigured = summaryState.status === "unconfigured" || chartsState.status === "unconfigured";
+  const isUnconfigured = chartsState.status === "unconfigured";
   // A connected property with not one session all year almost always means
   // GA4_PROPERTY_ID names a property other than the one the site's tag
   // (GA_MEASUREMENT_ID) reports to — the API answers, just with nothing.
   const isEmptyProperty =
-    summaryState.status === "ready" &&
-    summaryState.data.thisYear === 0 &&
-    (chartsState.status !== "ready" || chartsState.data.trend.every((d) => d.sessions === 0));
+    chartsState.status === "ready" &&
+    chartsState.data.summary.thisYear === 0 &&
+    chartsState.data.trend.every((d) => d.sessions === 0);
   const propertyId = chartsState.status === "ready" ? chartsState.data.propertyId : undefined;
 
   return (
@@ -225,6 +233,15 @@ export default function AnalyticsPage({ ctx }: { ctx: AdminCtx }) {
           </p>
         </div>
       </div>
+
+      {chartsState.status === "ready" && (
+        <div className="admin-section-card">
+          <p className="admin-kicker">
+            {mn ? "Сүүлд шинэчилсэн" : "Last updated"}:{" "}
+            {new Date(chartsState.data.updatedAt).toLocaleString(mn ? "mn-MN" : "en-US")}
+          </p>
+        </div>
+      )}
 
       {isUnconfigured && (
         <div className="admin-section-card">
@@ -252,8 +269,8 @@ export default function AnalyticsPage({ ctx }: { ctx: AdminCtx }) {
               <h2>{mn ? "Google Analytics-аас өгөгдөл ирэхгүй байна" : "Google Analytics returns no data"}</h2>
               <p>
                 {mn
-                  ? `Сайт хандалтыг ${GA_MEASUREMENT_ID} урсгал руу илгээж байгаа ч уншиж буй GA4 property${propertyId ? ` (${propertyId})` : ""} энэ жил нэг ч хандалтгүй байна. GA4_PROPERTY_ID нь ${GA_MEASUREMENT_ID} урсгалыг агуулсан property-ийн дугаар мөн эсэх, service account тэр property дээр Viewer эрхтэй эсэхийг шалгана уу.`
-                  : `The site sends visits to the ${GA_MEASUREMENT_ID} stream, but the GA4 property being read${propertyId ? ` (${propertyId})` : ""} has no sessions this year. Check that GA4_PROPERTY_ID is the property that owns ${GA_MEASUREMENT_ID}, and that the service account has Viewer access on it.`}
+                  ? `Сайт хандалтыг ${GA_MEASUREMENT_ID} урсгал руу илгээж байгаа ч уншиж буй GA4 property${propertyId ? ` (${propertyId})` : ""} энэ жил нэг ч хандалтгүй байна. Tag саяхан нэмэгдсэн бол хандалт тайланд 24–48 цагийн дараа орж ирдэг тул түр хүлээнэ үү. Үгүй бол GA4_PROPERTY_ID нь ${GA_MEASUREMENT_ID} урсгалыг агуулсан property мөн эсэх, service account тэр property дээр Viewer эрхтэй эсэхийг шалгана уу.`
+                  : `The site sends visits to the ${GA_MEASUREMENT_ID} stream, but the GA4 property being read${propertyId ? ` (${propertyId})` : ""} has no sessions this year. If the tag was added recently, visits reach the reports 24–48 hours later, so give it time. Otherwise check that GA4_PROPERTY_ID is the property that owns ${GA_MEASUREMENT_ID}, and that the service account has Viewer access on it.`}
               </p>
             </div>
           </div>
@@ -262,34 +279,9 @@ export default function AnalyticsPage({ ctx }: { ctx: AdminCtx }) {
 
       {!isUnconfigured && (
         <>
-          {summaryState.status === "loading" && (
-            <div className="admin-section-card">
-              <p>{mn ? "Ачааллаж байна..." : "Loading..."}</p>
-            </div>
-          )}
-
-          {summaryState.status === "error" && (
-            <div className="admin-section-card">
-              <div className="admin-sync-error">{summaryState.message}</div>
-            </div>
-          )}
-
-          {summaryState.status === "ready" && (
-            <>
-              <div className="admin-stat-grid">
-                {cards.map((card) => (
-                  <div key={card.value} className="admin-stat-card" aria-label={card.label}>
-                    <span>{card.label}</span>
-                    <strong>{formatNumber(summaryState.data[card.value], mn)}</strong>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-
           {chartsState.status === "loading" && (
             <div className="admin-section-card">
-              <p>{mn ? "Чартууд ачааллаж байна..." : "Loading charts..."}</p>
+              <p>{mn ? "Google Analytics-аас тооцоолж байна..." : "Calculating from Google Analytics..."}</p>
             </div>
           )}
 
@@ -301,6 +293,15 @@ export default function AnalyticsPage({ ctx }: { ctx: AdminCtx }) {
 
           {chartsState.status === "ready" && (
             <>
+              <div className="admin-stat-grid">
+                {cards.map((card) => (
+                  <div key={card.value} className="admin-stat-card" aria-label={card.label}>
+                    <span>{card.label}</span>
+                    <strong>{formatNumber(chartsState.data.summary[card.value], mn)}</strong>
+                  </div>
+                ))}
+              </div>
+
               <div className="admin-section-card">
                 <div className="admin-section-head">
                   <div>
@@ -391,6 +392,30 @@ export default function AnalyticsPage({ ctx }: { ctx: AdminCtx }) {
               <div className="admin-section-card">
                 <div className="admin-section-head">
                   <div>
+                    <h2>{mn ? "Үйлдлийн систем" : "Operating system"}</h2>
+                    <p>
+                      {mn
+                        ? "Сүүлийн 30 хоногийн хандалт — iOS, Android, Windows, macOS гэх мэт."
+                        : "Last 30 days of sessions — iOS, Android, Windows, macOS and so on."}
+                    </p>
+                  </div>
+                </div>
+                {chartsState.data.os.length > 0 ? (
+                  <RankedBarChart
+                    rows={chartsState.data.os}
+                    nameKey="os"
+                    valueKey="sessions"
+                    formatName={(raw) => osLabel(raw, mn)}
+                    formatValue={(n) => formatNumber(n, mn)}
+                  />
+                ) : (
+                  <p>{mn ? "Одоогоор өгөгдөл алга." : "No data yet."}</p>
+                )}
+              </div>
+
+              <div className="admin-section-card">
+                <div className="admin-section-head">
+                  <div>
                     <h2>{mn ? "Хандалтын эх сурвалж" : "Traffic channel"}</h2>
                     <p>{mn ? "Хэрэглэгч ямар сувгаар ирснийг харуулна." : "Which channels sessions came through."}</p>
                   </div>
@@ -418,13 +443,6 @@ export default function AnalyticsPage({ ctx }: { ctx: AdminCtx }) {
                   formatName={(raw) => pageLabel(raw, mn)}
                   formatValue={(n) => formatNumber(n, mn)}
                 />
-              </div>
-
-              <div className="admin-section-card">
-                <p className="admin-kicker">
-                  {mn ? "Сүүлд шинэчилсэн" : "Last updated"}:{" "}
-                  {new Date(chartsState.data.updatedAt).toLocaleString(mn ? "mn-MN" : "en-US")}
-                </p>
               </div>
             </>
           )}

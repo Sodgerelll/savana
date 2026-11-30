@@ -1,39 +1,20 @@
 // GET /api/analytics/summary
 // Public endpoint — total site visits (GA4 `sessions`) for today, last 7 days,
-// this month, and this year. Powers the admin Analytics dashboard and the
-// public footer visitor-stats widget. No PII, safe to expose without auth.
+// this month, and this year. Powers the public footer visitor-stats widget. No PII, safe to expose without auth.
+// Cached (10 min) because every storefront visitor can call it; the admin page
+// reads the same numbers through api/analytics/charts.ts, with its own cache.
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { getAdminFirestore } from '../bonum/_firebaseAdmin.js';
 import { isGa4Configured, runReport } from './_gaClient.js';
+import { fetchSummary, type Summary } from './_summary.js';
 
 import { logError } from '../_lib/errorLog.js';
-interface Summary {
-  today: number;
-  last7Days: number;
-  thisMonth: number;
-  thisYear: number;
-  updatedAt: string;
-}
-
 const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const CACHE_COLLECTION = '_system';
 const CACHE_DOC = 'gaSummaryCache';
 
 let _memoryCache: { value: Summary; expiresAt: number } | null = null;
-
-// Property reporting timezone assumed for month/year boundaries. GA4 itself
-// resolves "today"/"7daysAgo" using the property's own configured timezone.
-const REPORT_TIMEZONE = 'Asia/Ulaanbaatar';
-
-function isoDateInTimezone(date: Date, timeZone: string): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(date);
-}
 
 async function readPersistedSummary(): Promise<{ value: Summary; expiresAt: number } | null> {
   const dbPromise = getAdminFirestore();
@@ -61,38 +42,6 @@ async function writePersistedSummary(entry: { value: Summary; expiresAt: number 
   }
 }
 
-function parseSessionCount(report: any, rangeName: string): number {
-  const rows = (report?.rows ?? []) as Array<{ dimensionValues?: Array<{ value?: string }>; metricValues?: Array<{ value?: string }> }>;
-  const row = rows.find((r) => r.dimensionValues?.[0]?.value === rangeName);
-  const raw = row?.metricValues?.[0]?.value;
-  const parsed = raw ? Number(raw) : 0;
-  return Number.isFinite(parsed) ? parsed : 0;
-}
-
-async function fetchFreshSummary(): Promise<Summary> {
-  const now = new Date();
-  const monthStart = isoDateInTimezone(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)), REPORT_TIMEZONE);
-  const yearStart = isoDateInTimezone(new Date(Date.UTC(now.getUTCFullYear(), 0, 1)), REPORT_TIMEZONE);
-
-  const report = await runReport({
-    dateRanges: [
-      { startDate: 'today', endDate: 'today', name: 'today' },
-      { startDate: '6daysAgo', endDate: 'today', name: 'last7Days' },
-      { startDate: monthStart, endDate: 'today', name: 'thisMonth' },
-      { startDate: yearStart, endDate: 'today', name: 'thisYear' },
-    ],
-    metrics: [{ name: 'sessions' }],
-  });
-
-  return {
-    today: parseSessionCount(report, 'today'),
-    last7Days: parseSessionCount(report, 'last7Days'),
-    thisMonth: parseSessionCount(report, 'thisMonth'),
-    thisYear: parseSessionCount(report, 'thisYear'),
-    updatedAt: new Date().toISOString(),
-  };
-}
-
 export default async function handler(req: any, res: any): Promise<void> {
   if (req.method !== 'GET') {
     res.status(405).json({ error: 'Method not allowed' });
@@ -117,7 +66,7 @@ export default async function handler(req: any, res: any): Promise<void> {
       return;
     }
 
-    const value = await fetchFreshSummary();
+    const value = await fetchSummary(runReport);
     const entry = { value, expiresAt: Date.now() + CACHE_TTL_MS };
     _memoryCache = entry;
     await writePersistedSummary(entry);

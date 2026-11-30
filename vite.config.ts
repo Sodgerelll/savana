@@ -7,6 +7,7 @@ import { resolve } from 'node:path'
 import type { Plugin } from 'vite'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { fillDailyTrend } from './api/analytics/_trend'
+import { fetchSummary, type Summary } from './api/analytics/_summary'
 
 // ─── Bonum dev API plugin ─────────────────────────────────────────────────────
 // Runs the Bonum API routes directly inside the Vite dev server so you don't
@@ -168,8 +169,10 @@ async function fetchDevGaSummary(env: Record<string, string>): Promise<GaSummary
 }
 
 interface GaChartData {
+  summary: Summary;
   trend: Array<{ date: string; sessions: number }>;
   devices: Array<{ device: string; sessions: number }>;
+  os: Array<{ os: string; sessions: number }>;
   channels: Array<{ channel: string; sessions: number }>;
   topPages: Array<{ path: string; pageviews: number }>;
   propertyId: string;
@@ -210,6 +213,22 @@ async function fetchDevGaChartData(env: Record<string, string>): Promise<GaChart
 
   const dateRange = { startDate: '29daysAgo', endDate: 'today' }
 
+  const summaryPromise = fetchSummary(async (body) => {
+    const sr = await fetch(`https://analyticsdata.googleapis.com/v1beta/properties/${propertyId}:runReport`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    if (!sr.ok) {
+      const err = await sr.json().catch(() => ({})) as Record<string, unknown>
+      const message = (err['error'] as Record<string, unknown> | undefined)?.['message']
+      throw new Error(String(message ?? `GA4 runReport failed: ${sr.status}`))
+    }
+    return sr.json()
+  })
+  // Awaited below; this only stops a rejection from going unhandled if the batch fails first.
+  summaryPromise.catch(() => undefined)
+
   const r = await fetch(`https://analyticsdata.googleapis.com/v1beta/properties/${propertyId}:batchRunReports`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -226,6 +245,13 @@ async function fetchDevGaChartData(env: Record<string, string>): Promise<GaChart
           dimensions: [{ name: 'deviceCategory' }],
           metrics: [{ name: 'sessions' }],
           orderBys: [{ metric: { metricName: 'sessions' }, desc: true }],
+        },
+        {
+          dateRanges: [dateRange],
+          dimensions: [{ name: 'operatingSystem' }],
+          metrics: [{ name: 'sessions' }],
+          orderBys: [{ metric: { metricName: 'sessions' }, desc: true }],
+          limit: '8',
         },
         {
           dateRanges: [dateRange],
@@ -252,9 +278,10 @@ async function fetchDevGaChartData(env: Record<string, string>): Promise<GaChart
   }
 
   const data = await r.json() as { reports?: unknown[] }
-  const [trendReport, devicesReport, channelsReport, pagesReport] = data.reports ?? []
+  const [trendReport, devicesReport, osReport, channelsReport, pagesReport] = data.reports ?? []
 
   return {
+    summary: await summaryPromise,
     trend: fillDailyTrend(
       devRows(trendReport).map((row) => ({
         date: formatDevGaDate(row.dimensionValues?.[0]?.value),
@@ -263,6 +290,10 @@ async function fetchDevGaChartData(env: Record<string, string>): Promise<GaChart
     ),
     devices: devRows(devicesReport).map((row) => ({
       device: row.dimensionValues?.[0]?.value ?? 'unknown',
+      sessions: devNum(row.metricValues?.[0]?.value),
+    })),
+    os: devRows(osReport).map((row) => ({
+      os: row.dimensionValues?.[0]?.value ?? '(not set)',
       sessions: devNum(row.metricValues?.[0]?.value),
     })),
     channels: devRows(channelsReport).map((row) => ({
@@ -315,14 +346,13 @@ function analyticsDevPlugin(): Plugin {
             json(res, 503, { error: 'Google Analytics is not configured (GA4_PROPERTY_ID / GA4_SERVICE_ACCOUNT_JSON).' })
             return
           }
+          // Same 10-minute cache as api/analytics/charts.ts (memory only here).
           try {
-            if (_devGaChartsCache && Date.now() < _devGaChartsCache.expiresAt) {
-              json(res, 200, _devGaChartsCache.value)
-              return
+            res.setHeader('Cache-Control', 'no-store')
+            if (!_devGaChartsCache || Date.now() >= _devGaChartsCache.expiresAt) {
+              _devGaChartsCache = { value: await fetchDevGaChartData(env), expiresAt: Date.now() + 10 * 60 * 1000 }
             }
-            const value = await fetchDevGaChartData(env)
-            _devGaChartsCache = { value, expiresAt: Date.now() + 20 * 60 * 1000 }
-            json(res, 200, value)
+            json(res, 200, _devGaChartsCache.value)
           } catch (e) {
             json(res, 500, { error: e instanceof Error ? e.message : 'Analytics charts failed' })
           }
