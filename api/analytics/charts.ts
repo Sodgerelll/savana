@@ -7,6 +7,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { getAdminFirestore } from '../bonum/_firebaseAdmin.js';
 import { isGa4Configured, runBatchReport } from './_gaClient.js';
+import { fillDailyTrend } from './_trend.js';
 import { requirePrivilegedCaller } from '../chat/_lib/auth.js';
 
 import { logError } from '../_lib/errorLog.js';
@@ -15,6 +16,8 @@ interface ChartData {
   devices: Array<{ device: string; sessions: number }>;
   channels: Array<{ channel: string; sessions: number }>;
   topPages: Array<{ path: string; pageviews: number }>;
+  /** The GA4 property read — lets the admin page say which one came back empty. */
+  propertyId: string;
   updatedAt: string;
 }
 
@@ -98,10 +101,12 @@ async function fetchFreshChartData(): Promise<ChartData> {
   ]);
 
   return {
-    trend: rows(trendReport).map((row) => ({
-      date: formatGaDate(row.dimensionValues?.[0]?.value),
-      sessions: num(row.metricValues?.[0]?.value),
-    })),
+    trend: fillDailyTrend(
+      rows(trendReport).map((row) => ({
+        date: formatGaDate(row.dimensionValues?.[0]?.value),
+        sessions: num(row.metricValues?.[0]?.value),
+      })),
+    ),
     devices: rows(devicesReport).map((row) => ({
       device: row.dimensionValues?.[0]?.value ?? 'unknown',
       sessions: num(row.metricValues?.[0]?.value),
@@ -114,6 +119,7 @@ async function fetchFreshChartData(): Promise<ChartData> {
       path: row.dimensionValues?.[0]?.value ?? '/',
       pageviews: num(row.metricValues?.[0]?.value),
     })),
+    propertyId: process.env.GA4_PROPERTY_ID ?? '',
     updatedAt: new Date().toISOString(),
   };
 }

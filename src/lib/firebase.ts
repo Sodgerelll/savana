@@ -31,6 +31,9 @@ function resolveAuthDomain(): string {
   return fallback;
 }
 
+/** GA4 web stream the site sends hits to (Firebase Analytics). */
+export const GA_MEASUREMENT_ID = "G-RR4XF4DTST";
+
 const firebaseConfig = {
   apiKey: "AIzaSyCBiNJtQBZdVs4INEL_hI_-1S1x_yZkzII",
   authDomain: resolveAuthDomain(),
@@ -38,7 +41,7 @@ const firebaseConfig = {
   storageBucket: "savana-3f45a.firebasestorage.app",
   messagingSenderId: "596547804022",
   appId: "1:596547804022:web:ec42a071568c21397f3857",
-  measurementId: "G-RR4XF4DTST",
+  measurementId: GA_MEASUREMENT_ID,
 };
 
 const configuredFirestoreDatabaseId = import.meta.env.VITE_FIRESTORE_DATABASE_ID?.trim();

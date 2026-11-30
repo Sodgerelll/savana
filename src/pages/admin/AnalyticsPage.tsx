@@ -14,7 +14,7 @@ import {
   LabelList,
 } from "recharts";
 import type { AdminCtx } from "./adminShellTypes";
-import { auth } from "../../lib/firebase";
+import { auth, GA_MEASUREMENT_ID } from "../../lib/firebase";
 
 interface GaSummary {
   today: number;
@@ -29,6 +29,7 @@ interface GaChartData {
   devices: Array<{ device: string; sessions: number }>;
   channels: Array<{ channel: string; sessions: number }>;
   topPages: Array<{ path: string; pageviews: number }>;
+  propertyId?: string;
   updatedAt: string;
 }
 
@@ -202,6 +203,14 @@ export default function AnalyticsPage({ ctx }: { ctx: AdminCtx }) {
   ];
 
   const isUnconfigured = summaryState.status === "unconfigured" || chartsState.status === "unconfigured";
+  // A connected property with not one session all year almost always means
+  // GA4_PROPERTY_ID names a property other than the one the site's tag
+  // (GA_MEASUREMENT_ID) reports to — the API answers, just with nothing.
+  const isEmptyProperty =
+    summaryState.status === "ready" &&
+    summaryState.data.thisYear === 0 &&
+    (chartsState.status !== "ready" || chartsState.data.trend.every((d) => d.sessions === 0));
+  const propertyId = chartsState.status === "ready" ? chartsState.data.propertyId : undefined;
 
   return (
     <>
@@ -232,6 +241,21 @@ export default function AnalyticsPage({ ctx }: { ctx: AdminCtx }) {
           <div className="admin-structure-list">
             <code>GA4_PROPERTY_ID</code>
             <code>GA4_SERVICE_ACCOUNT_JSON</code>
+          </div>
+        </div>
+      )}
+
+      {!isUnconfigured && isEmptyProperty && (
+        <div className="admin-section-card">
+          <div className="admin-section-head">
+            <div>
+              <h2>{mn ? "Google Analytics-аас өгөгдөл ирэхгүй байна" : "Google Analytics returns no data"}</h2>
+              <p>
+                {mn
+                  ? `Сайт хандалтыг ${GA_MEASUREMENT_ID} урсгал руу илгээж байгаа ч уншиж буй GA4 property${propertyId ? ` (${propertyId})` : ""} энэ жил нэг ч хандалтгүй байна. GA4_PROPERTY_ID нь ${GA_MEASUREMENT_ID} урсгалыг агуулсан property-ийн дугаар мөн эсэх, service account тэр property дээр Viewer эрхтэй эсэхийг шалгана уу.`
+                  : `The site sends visits to the ${GA_MEASUREMENT_ID} stream, but the GA4 property being read${propertyId ? ` (${propertyId})` : ""} has no sessions this year. Check that GA4_PROPERTY_ID is the property that owns ${GA_MEASUREMENT_ID}, and that the service account has Viewer access on it.`}
+              </p>
+            </div>
           </div>
         </div>
       )}

@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { Plugin } from 'vite'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { fillDailyTrend } from './api/analytics/_trend'
 
 // ─── Bonum dev API plugin ─────────────────────────────────────────────────────
 // Runs the Bonum API routes directly inside the Vite dev server so you don't
@@ -171,6 +172,7 @@ interface GaChartData {
   devices: Array<{ device: string; sessions: number }>;
   channels: Array<{ channel: string; sessions: number }>;
   topPages: Array<{ path: string; pageviews: number }>;
+  propertyId: string;
   updatedAt: string;
 }
 
@@ -253,10 +255,12 @@ async function fetchDevGaChartData(env: Record<string, string>): Promise<GaChart
   const [trendReport, devicesReport, channelsReport, pagesReport] = data.reports ?? []
 
   return {
-    trend: devRows(trendReport).map((row) => ({
-      date: formatDevGaDate(row.dimensionValues?.[0]?.value),
-      sessions: devNum(row.metricValues?.[0]?.value),
-    })),
+    trend: fillDailyTrend(
+      devRows(trendReport).map((row) => ({
+        date: formatDevGaDate(row.dimensionValues?.[0]?.value),
+        sessions: devNum(row.metricValues?.[0]?.value),
+      })),
+    ),
     devices: devRows(devicesReport).map((row) => ({
       device: row.dimensionValues?.[0]?.value ?? 'unknown',
       sessions: devNum(row.metricValues?.[0]?.value),
@@ -269,6 +273,7 @@ async function fetchDevGaChartData(env: Record<string, string>): Promise<GaChart
       path: row.dimensionValues?.[0]?.value ?? '/',
       pageviews: devNum(row.metricValues?.[0]?.value),
     })),
+    propertyId,
     updatedAt: new Date().toISOString(),
   }
 }
