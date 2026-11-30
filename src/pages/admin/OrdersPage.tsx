@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useMemo, useState } from "react";
-import { Pencil, RotateCcw, Trash2 } from "lucide-react";
+import { Pencil, RotateCcw, Trash2, Truck } from "lucide-react";
 import type { AdminCtx } from "./adminShellTypes";
 import { getProductLabel } from "./adminHelpers";
 import { hasReturnableQuantity } from "../../lib/returns";
@@ -170,7 +170,18 @@ export default function OrdersPage({ ctx }: { ctx: AdminCtx }) {
                     <td>
                       <button type="button" className="admin-table-link" onClick={() => openOrderModal(order)}>
                         <div className="admin-table-primary">
-                          <strong>{order.orderNumber}</strong>
+                          <strong className="admin-order-number">
+                            {order.orderNumber}
+                            {order.fulfillment !== "pickup" && (
+                              <span
+                                className="admin-order-delivery-icon"
+                                title={language === "MN" ? "Хүргэлттэй" : "Delivery"}
+                                aria-label={language === "MN" ? "Хүргэлттэй" : "Delivery"}
+                              >
+                                <Truck size={15} aria-hidden="true" />
+                              </span>
+                            )}
+                          </strong>
                           <small>{language === "MN" ? "Дарж засварлана" : "Click to edit"}</small>
                         </div>
                       </button>

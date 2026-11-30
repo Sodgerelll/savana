@@ -1483,6 +1483,17 @@
   padding: 0;
 }
 
+.admin-order-number {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.admin-order-delivery-icon {
+  display: inline-flex;
+  color: var(--color-accent);
+}
+
 .admin-table-link:hover strong {
   color: var(--color-accent);
 }
