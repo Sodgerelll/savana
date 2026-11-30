@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect } from "react";
+import { Suspense, useEffect } from "react";
+import { lazyWithReload } from "./lib/chunkReload";
 import { BrowserRouter as Router, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { CartProvider } from "./context/CartContext";
 import { AuthProvider, useAuth } from "./context/AuthContext";
@@ -16,19 +17,19 @@ import CustomCursor from "./components/CustomCursor";
 import ChatWidget from "./components/chat/ChatWidget";
 import { getPageBannerNavigationItem, getRenderableSettings } from "./lib/storefrontHelpers";
 
-const Home = lazy(() => import("./pages/Home"));
-const Collections = lazy(() => import("./pages/Collections"));
-const ProductDetail = lazy(() => import("./pages/ProductDetail"));
-const About = lazy(() => import("./pages/About"));
-const Contact = lazy(() => import("./pages/Contact"));
-const Journal = lazy(() => import("./pages/Journal"));
-const Login = lazy(() => import("./pages/Login"));
-const Account = lazy(() => import("./pages/Account"));
-const Checkout = lazy(() => import("./pages/Checkout"));
-const Partnerships = lazy(() => import("./pages/Partnerships"));
-const Legal = lazy(() => import("./pages/Legal"));
-const CustomerListPage = lazy(() => import("./pages/admin/CustomerListPage"));
-const CustomerProfilePage = lazy(() => import("./pages/admin/CustomerProfilePage"));
+const Home = lazyWithReload(() => import("./pages/Home"));
+const Collections = lazyWithReload(() => import("./pages/Collections"));
+const ProductDetail = lazyWithReload(() => import("./pages/ProductDetail"));
+const About = lazyWithReload(() => import("./pages/About"));
+const Contact = lazyWithReload(() => import("./pages/Contact"));
+const Journal = lazyWithReload(() => import("./pages/Journal"));
+const Login = lazyWithReload(() => import("./pages/Login"));
+const Account = lazyWithReload(() => import("./pages/Account"));
+const Checkout = lazyWithReload(() => import("./pages/Checkout"));
+const Partnerships = lazyWithReload(() => import("./pages/Partnerships"));
+const Legal = lazyWithReload(() => import("./pages/Legal"));
+const CustomerListPage = lazyWithReload(() => import("./pages/admin/CustomerListPage"));
+const CustomerProfilePage = lazyWithReload(() => import("./pages/admin/CustomerProfilePage"));
 
 function ScrollToTop() {
   const { pathname } = useLocation();

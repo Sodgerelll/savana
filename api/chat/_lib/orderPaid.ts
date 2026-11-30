@@ -62,6 +62,12 @@ export interface PaymentSweepResult {
   settled: number;
 }
 
+/** Bonum's "this invoice has expired" answer, in Mongolian (Accept-Language: mn) or English. */
+export function isExpiredInvoiceError(err: unknown): boolean {
+  const message = String((err as Error)?.message ?? err ?? '');
+  return /хугацаа\s+дууссан|expired/i.test(message);
+}
+
 /**
  * Asks Bonum about chat orders that are still waiting to be paid.
  *
@@ -137,6 +143,12 @@ export async function sweepPendingChatPayments(
       await tellTheChatCustomer(db, doc.id);
       result.settled += 1;
     } catch (err) {
+      // Bonum answers an expired invoice with an error, but it only means the customer
+      // never paid in time — the order is unpaid, not broken, and is dropped from the
+      // sweep once it is MAX_AGE_MS old.
+      if (isExpiredInvoiceError(err)) {
+        continue;
+      }
       // One unreachable invoice must not stop the rest being checked.
       await logError({ source: 'payment', action: 'chat/orderPaid', message: 'payment check failed', error: err, severity: 'warning', context: { invoiceId } });
     }

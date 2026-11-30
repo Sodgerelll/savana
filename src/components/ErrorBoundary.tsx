@@ -1,5 +1,6 @@
 import { Component, type ReactNode } from "react";
 import { reportClientError } from "../lib/errorLogs";
+import { isChunkLoadError } from "../lib/chunkReload";
 
 interface Props {
   children: ReactNode;
@@ -19,7 +20,11 @@ export class ErrorBoundary extends Component<Props, State> {
 
   componentDidCatch(error: Error, info: { componentStack: string }) {
     console.error("[ErrorBoundary]", error, info.componentStack);
+    // A chunk that will not load even after lazyWithReload's reload is the visitor's
+    // connection, not our code: worth seeing, but as a warning.
+    const staleBuild = isChunkLoadError(error);
     reportClientError({
+      severity: staleBuild ? "warning" : "error",
       source: window.location.pathname.startsWith("/account") ? "admin" : "storefront",
       action: "react/render",
       error,
@@ -30,6 +35,7 @@ export class ErrorBoundary extends Component<Props, State> {
 
   render() {
     if (!this.state.hasError) return this.props.children;
+    const staleBuild = isChunkLoadError(this.state.error);
 
     return (
       <div
@@ -49,10 +55,12 @@ export class ErrorBoundary extends Component<Props, State> {
           Алдаа гарлаа
         </h2>
         <p style={{ color: "#555", maxWidth: "480px" }}>
-          {this.state.error?.message ?? "Тодорхойгүй алдаа гарлаа. Хуудсыг дахин ачааллана уу."}
+          {staleBuild
+            ? "Хуудсыг ачаалж чадсангүй. Интернет холболтоо шалгаад хуудсыг дахин ачааллана уу."
+            : this.state.error?.message ?? "Тодорхойгүй алдаа гарлаа. Хуудсыг дахин ачааллана уу."}
         </p>
         <button
-          onClick={() => this.setState({ hasError: false, error: null })}
+          onClick={() => (staleBuild ? window.location.reload() : this.setState({ hasError: false, error: null }))}
           style={{
             padding: "0.6rem 1.5rem",
             borderRadius: "0.75rem",
@@ -63,7 +71,7 @@ export class ErrorBoundary extends Component<Props, State> {
             fontWeight: 500,
           }}
         >
-          Дахин оролдох
+          {staleBuild ? "Дахин ачаалах" : "Дахин оролдох"}
         </button>
       </div>
     );

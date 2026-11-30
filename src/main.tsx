@@ -4,8 +4,10 @@ import { registerSW } from 'virtual:pwa-register'
 import './index.css'
 import App from './App.tsx'
 import { installGlobalErrorReporting } from './lib/errorLogs'
+import { installChunkReload } from './lib/chunkReload'
 
 registerSW({ immediate: true })
+installChunkReload()
 installGlobalErrorReporting()
 
 createRoot(document.getElementById('root')!).render(

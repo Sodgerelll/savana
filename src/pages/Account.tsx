@@ -266,6 +266,7 @@ import {
   getManagedJournalTitle,
   getManagedJournalCategory,
   describeStockError,
+  isStockRefusal,
 } from "./admin/adminHelpers";
 import type { AdminCtx } from "./admin/adminShellTypes";
 import { reportClientError } from "../lib/errorLogs";
@@ -3319,7 +3320,10 @@ export default function Account() {
       setSaleModal(null);
       setSaleModalError(null);
     } catch (error) {
-      reportClientError({ source: "admin", action: "admin/sale-save", error, message: "A sale could not be saved" });
+      // Not enough stock is the form doing its job, not a fault: it is shown, not logged.
+      if (!isStockRefusal(error)) {
+        reportClientError({ source: "admin", action: "admin/sale-save", error, message: "A sale could not be saved" });
+      }
       setSaleModalError(
         error instanceof Error
           ? describeStockError(error, language)

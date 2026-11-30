@@ -15,6 +15,17 @@ export function getProductCode(productId: number): string {
 }
 
 /**
+ * True for the stock module's coded refusals. They are the admin's input being checked
+ * against what is on the shelf — shown in the form, not faults for the system log.
+ */
+export function isStockRefusal(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    /^(INSUFFICIENT_STOCK|MISSING_VARIANT|UNKNOWN_VARIANT)(:|$)/.test(String(error.message ?? ""))
+  );
+}
+
+/**
  * Turns the stock module's coded errors into a sentence an admin can act on.
  *
  * `INSUFFICIENT_STOCK:<available>`, `MISSING_VARIANT:<product>` and

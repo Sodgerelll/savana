@@ -242,8 +242,27 @@ function isIgnorable(message: string): boolean {
     /ResizeObserver loop/i.test(message) ||
     /^Script error\.?$/i.test(message) ||
     /Loading chunk|Failed to fetch dynamically imported module|importing a module script failed/i.test(message) ||
-    /extension:\/\/|moz-extension|chrome-extension/i.test(message)
+    /extension:\/\/|moz-extension|chrome-extension/i.test(message) ||
+    // Firebase Installations/Analytics when the visitor's connection drops.
+    /app-offline|Application offline/i.test(message) ||
+    // Facebook/Instagram in-app browser bridge (their injected script, not ours).
+    /Java object is gone|Error invoking postMessage/i.test(message)
   );
+}
+
+/**
+ * An error event raised by a script that is not one of ours — something an in-app browser
+ * or extension injected (`navigation_performance_logger_android`, a userscript…). Our bundles
+ * are always served from this origin, so a filename elsewhere, or no URL at all, is foreign.
+ */
+function isForeignScript(filename: string | undefined): boolean {
+  if (!filename) return false;
+  try {
+    // No base: a bare name like `navigation_performance_logger_android` is not a URL we serve.
+    return new URL(filename).origin !== window.location.origin;
+  } catch {
+    return true;
+  }
 }
 
 let installed = false;
@@ -255,7 +274,7 @@ export function installGlobalErrorReporting(): void {
 
   window.addEventListener("error", (event) => {
     const message = event.message || describe(event.error).message;
-    if (isIgnorable(message)) return;
+    if (isIgnorable(message) || isForeignScript(event.filename)) return;
     reportClientError({
       source: currentSource(),
       action: "window/error",
