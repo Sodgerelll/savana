@@ -107,6 +107,7 @@ export default function FinanceReportsPage({ ctx }: { ctx: AdminCtx }) {
     customerTransactions,
     journalEntries,
     chartOfAccounts,
+    financeCategories,
     language,
     formatStorePrice,
     formatAdminDateTime,
@@ -125,12 +126,16 @@ export default function FinanceReportsPage({ ctx }: { ctx: AdminCtx }) {
   // Manual entries + automated rows derived from posted journal entries — the
   // dashboards below report on the combined stream.
   const combinedEntries = useMemo(() => {
-    const auto = deriveAutoFinanceEntries(ledgerEntries, { orders: allOrders ?? orders, sales });
+    const auto = deriveAutoFinanceEntries(ledgerEntries, {
+      orders: allOrders ?? orders,
+      sales,
+      categories: financeCategories,
+    });
     return [
       ...(financeEntries as FinanceEntryRecord[]).map((e) => ({ ...e, auto: false })),
       ...auto.map((e) => ({ ...e, recurringId: null })),
     ];
-  }, [financeEntries, ledgerEntries, allOrders, orders, sales]);
+  }, [financeEntries, ledgerEntries, allOrders, orders, sales, financeCategories]);
 
   const yearEntries = useMemo(
     () => combinedEntries.filter((e) => e.date.startsWith(yearPrefix)),

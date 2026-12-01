@@ -1,6 +1,6 @@
 import { ACCOUNT_CODES } from "./chartOfAccounts";
 import type { JournalEntryRecord } from "./journalQueries";
-import { incomeCategoryLabel, incomeChannelOf, type IncomeChannel } from "./financeCategories";
+import { incomeCategoryLabel, incomeChannelOf, type FinanceCategoryLists, type IncomeChannel } from "./financeCategories";
 
 /**
  * A display-only income/expense row derived from a posted journal entry, so
@@ -49,6 +49,8 @@ const REVENUE_FALLBACK: Record<string, IncomeChannel> = {
 export interface IncomeSources {
   orders?: ReadonlyArray<{ id: string; source?: string | null }> | null;
   sales?: ReadonlyArray<{ id: string; channel?: string | null }> | null;
+  /** The admin-managed category lists the income rows take their labels from. */
+  categories?: FinanceCategoryLists;
 }
 
 type ChannelResolver = (entry: JournalEntryRecord, accountCode: string) => IncomeChannel;
@@ -111,7 +113,7 @@ export function deriveAutoFinanceEntries(
         if (line.accountCode === code) net += line.credit - line.debit;
       }
       if (net === 0) continue;
-      const category = incomeCategoryLabel(channelOf(entry, code));
+      const category = incomeCategoryLabel(channelOf(entry, code), sources?.categories);
       rows.push({
         id: `auto-${entry.id}-${code}`,
         type: net > 0 ? "income" : "expense",

@@ -197,6 +197,8 @@ import { createDirectSale, updateDirectSale, deleteDirectSale, subscribeToDirect
 import { createFinanceEntry, updateFinanceEntry, deleteFinanceEntry, subscribeToFinanceEntries, type FinanceEntryRecord } from "../lib/financeEntries";
 import { saveWeeklyKpi, subscribeToWeeklyKpis, type FinanceWeeklyKpiRecord } from "../lib/financeKpis";
 import { createFinanceRecurring, updateFinanceRecurring, deleteFinanceRecurring, subscribeToFinanceRecurring, materializeDueRecurringEntries, type FinanceRecurringRecord } from "../lib/financeRecurring";
+import { saveFinanceCategories, subscribeToFinanceCategories } from "../lib/financeCategorySettings";
+import { DEFAULT_FINANCE_CATEGORIES, type FinanceCategoryLists } from "../lib/accounting/financeCategories";
 import { subscribeToCrmPayments, type CrmPaymentRecord } from "../lib/crmPayments";
 import logoBlack from "../assets/logoBlack.png";
 import DashboardPage from "./admin/DashboardPage";
@@ -831,6 +833,7 @@ export default function Account() {
   const [financeEntriesError, setFinanceEntriesError] = useState<string | null>(null);
   const [financeWeeklyKpis, setFinanceWeeklyKpis] = useState<FinanceWeeklyKpiRecord[]>([]);
   const [financeRecurring, setFinanceRecurring] = useState<FinanceRecurringRecord[]>([]);
+  const [financeCategories, setFinanceCategories] = useState<FinanceCategoryLists>(DEFAULT_FINANCE_CATEGORIES);
   const [crmPayments, setCrmPayments] = useState<CrmPaymentRecord[]>([]);
   const [journalEntries, setJournalEntries] = useState<JournalEntryRecord[]>([]);
   const [journalEntriesError, setJournalEntriesError] = useState<string | null>(null);
@@ -2124,6 +2127,16 @@ export default function Account() {
     }
     return subscribeToFinanceRecurring({
       onData: (next) => setFinanceRecurring(next),
+    });
+  }, [isPrivilegedUser]);
+
+  useEffect(() => {
+    if (!isPrivilegedUser) {
+      setFinanceCategories(DEFAULT_FINANCE_CATEGORIES);
+      return;
+    }
+    return subscribeToFinanceCategories({
+      onData: (next) => setFinanceCategories(next),
     });
   }, [isPrivilegedUser]);
 
@@ -3907,6 +3920,8 @@ export default function Account() {
     createFinanceRecurring,
     updateFinanceRecurring,
     deleteFinanceRecurring,
+    financeCategories,
+    saveFinanceCategories,
     crmPayments,
     // crm contacts — the customer directory sales can be booked against
     crmContacts,

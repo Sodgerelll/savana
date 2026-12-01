@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { ArrowDownCircle, ArrowUpCircle, ChevronLeft, ChevronRight, Pause, Pencil, Play, Plus, Repeat, Trash2, X, Zap } from "lucide-react";
+import { ArrowDown, ArrowDownCircle, ArrowUp, ArrowUpCircle, ChevronLeft, ChevronRight, Lock, Pause, Pencil, Play, Plus, Repeat, Tags, Trash2, X, Zap } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { AdminCtx } from "./adminShellTypes";
 import { AdminModal } from "./AdminModal";
@@ -7,10 +7,10 @@ import type { FinanceEntryRecord, FinanceEntryType } from "../../lib/financeEntr
 import type { FinanceRecurringRecord, RecurringFrequency } from "../../lib/financeRecurring";
 import { deriveAutoFinanceEntries, type AutoFinanceEntry } from "../../lib/accounting/autoFinanceEntries";
 import {
-  EXPENSE_CATEGORIES_EN,
-  EXPENSE_CATEGORIES_MN,
-  INCOME_CATEGORIES_EN,
-  INCOME_CATEGORIES_MN,
+  categoryNames,
+  DEFAULT_FINANCE_CATEGORIES,
+  type FinanceCategory,
+  type FinanceCategoryLists,
 } from "../../lib/accounting/financeCategories";
 import { computeDiscountStats } from "../../lib/discountStats";
 
@@ -83,6 +83,8 @@ export default function FinancePage({ ctx }: { ctx: AdminCtx }) {
     createFinanceRecurring,
     updateFinanceRecurring,
     deleteFinanceRecurring,
+    financeCategories: financeCategoriesCtx,
+    saveFinanceCategories,
     openConfirmModal,
     user,
   } = ctx;
@@ -99,6 +101,14 @@ export default function FinancePage({ ctx }: { ctx: AdminCtx }) {
   const [recurringForm, setRecurringForm] = useState<RecurringFormState | null>(null);
   const [recurringSaving, setRecurringSaving] = useState(false);
   const [recurringError, setRecurringError] = useState<string | null>(null);
+  const [categoryDraft, setCategoryDraft] = useState<FinanceCategoryLists | null>(null);
+  const [categoryTab, setCategoryTab] = useState<FinanceEntryType>("income");
+  const [newCategoryMn, setNewCategoryMn] = useState("");
+  const [newCategoryEn, setNewCategoryEn] = useState("");
+  const [categorySaving, setCategorySaving] = useState(false);
+  const [categoryError, setCategoryError] = useState<string | null>(null);
+
+  const financeCategories = (financeCategoriesCtx ?? DEFAULT_FINANCE_CATEGORIES) as FinanceCategoryLists;
 
   const mn = language === "MN";
   const monthNames = mn ? MONTH_NAMES_MN : MONTH_NAMES_EN;
@@ -108,8 +118,13 @@ export default function FinancePage({ ctx }: { ctx: AdminCtx }) {
   // Automated rows posted by the double-entry journal (online orders, wholesale
   // transfers, direct/POS sales) merged with manually recorded entries.
   const autoEntries = useMemo(
-    () => deriveAutoFinanceEntries((journalEntries ?? []) as any[], { orders: allOrders ?? orders, sales }),
-    [journalEntries, allOrders, orders, sales],
+    () =>
+      deriveAutoFinanceEntries((journalEntries ?? []) as any[], {
+        orders: allOrders ?? orders,
+        sales,
+        categories: financeCategories,
+      }),
+    [journalEntries, allOrders, orders, sales, financeCategories],
   );
 
   const allEntries = useMemo<LedgerRow[]>(
@@ -257,9 +272,80 @@ export default function FinancePage({ ctx }: { ctx: AdminCtx }) {
     });
   };
 
-  const categorySuggestions = entryModal?.type === "expense"
-    ? (mn ? EXPENSE_CATEGORIES_MN : EXPENSE_CATEGORIES_EN)
-    : (mn ? INCOME_CATEGORIES_MN : INCOME_CATEGORIES_EN);
+  const categorySuggestions = categoryNames(financeCategories, entryModal?.type ?? "income", mn);
+
+  // ── Category manager ──
+
+  const openCategoryManager = () => {
+    setCategoryDraft({
+      income: financeCategories.income.map((c) => ({ ...c })),
+      expense: financeCategories.expense.map((c) => ({ ...c })),
+    });
+    setNewCategoryMn("");
+    setNewCategoryEn("");
+    setCategoryError(null);
+  };
+
+  const updateDraftList = (update: (list: FinanceCategory[]) => FinanceCategory[]) => {
+    setCategoryDraft((draft) => (draft ? { ...draft, [categoryTab]: update(draft[categoryTab]) } : draft));
+  };
+
+  const moveDraftCategory = (index: number, offset: -1 | 1) => {
+    updateDraftList((list) => {
+      const target = index + offset;
+      if (target < 0 || target >= list.length) return list;
+      const next = [...list];
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
+  };
+
+  const removeDraftCategory = (id: string) => {
+    updateDraftList((list) => list.filter((c) => c.id !== id || c.system));
+  };
+
+  const addDraftCategory = () => {
+    if (!categoryDraft) return;
+    const nameMn = newCategoryMn.trim();
+    const nameEn = newCategoryEn.trim() || nameMn;
+    if (!nameMn) {
+      setCategoryError(mn ? "Ангиллын нэрийг оруулна уу." : "Enter the category name.");
+      return;
+    }
+    const taken = (name: string) =>
+      categoryDraft[categoryTab].some(
+        (c) => c.mn.toLowerCase() === name.toLowerCase() || c.en.toLowerCase() === name.toLowerCase(),
+      );
+    if (taken(nameMn) || taken(nameEn)) {
+      setCategoryError(mn ? "Ийм нэртэй ангилал аль хэдийн байна." : "A category with this name already exists.");
+      return;
+    }
+    const category: FinanceCategory = { id: `c_${Date.now().toString(36)}`, mn: nameMn, en: nameEn };
+    // New categories go in above "Бусад" so the catch-all stays at the bottom.
+    updateDraftList((list) => {
+      const otherIndex = list.findIndex((c) => c.id === "other");
+      return otherIndex === -1
+        ? [...list, category]
+        : [...list.slice(0, otherIndex), category, ...list.slice(otherIndex)];
+    });
+    setNewCategoryMn("");
+    setNewCategoryEn("");
+    setCategoryError(null);
+  };
+
+  const handleCategorySave = async () => {
+    if (!categoryDraft) return;
+    setCategorySaving(true);
+    setCategoryError(null);
+    try {
+      await saveFinanceCategories(categoryDraft, user?.uid ?? "");
+      setCategoryDraft(null);
+    } catch (err: any) {
+      setCategoryError(err?.message ?? (mn ? "Алдаа гарлаа." : "An error occurred."));
+    } finally {
+      setCategorySaving(false);
+    }
+  };
 
   const today = todayKey();
 
@@ -360,6 +446,10 @@ export default function FinancePage({ ctx }: { ctx: AdminCtx }) {
           </p>
         </div>
         <div className="admin-topbar-actions">
+          <button type="button" className="btn btn-outline" onClick={openCategoryManager}>
+            <Tags size={16} />
+            {mn ? "Ангилал удирдах" : "Manage categories"}
+          </button>
           <button type="button" className="btn btn-outline" onClick={() => setRecurringListOpen(true)}>
             <Repeat size={16} />
             {mn ? "Тогтмол гүйлгээ" : "Recurring"}
@@ -903,9 +993,7 @@ export default function FinancePage({ ctx }: { ctx: AdminCtx }) {
               >
                 <option value="">{mn ? "— Ангилал сонгох —" : "— Select category —"}</option>
                 {withCurrentCategory(
-                  recurringForm.type === "expense"
-                    ? (mn ? EXPENSE_CATEGORIES_MN : EXPENSE_CATEGORIES_EN)
-                    : (mn ? INCOME_CATEGORIES_MN : INCOME_CATEGORIES_EN),
+                  categoryNames(financeCategories, recurringForm.type, mn),
                   recurringForm.category,
                 ).map((cat) => (
                   <option key={cat} value={cat}>{cat}</option>
@@ -934,6 +1022,138 @@ export default function FinancePage({ ctx }: { ctx: AdminCtx }) {
               </button>
             </div>
           </form>
+        </AdminModal>
+      )}
+
+      {categoryDraft && (
+        <AdminModal
+          title={mn ? "Ангилал удирдах" : "Manage categories"}
+          description={
+            mn
+              ? "Бүртгэл, тогтмол гүйлгээ, тайлангийн ангиллууд эндээс авагдана. Хассан ангилалтай хуучин бүртгэлүүд өөрчлөгдөхгүй."
+              : "Entries, recurring rules and reports take their categories from here. Existing entries keep a removed category."
+          }
+          onClose={() => !categorySaving && setCategoryDraft(null)}
+          disableClose={categorySaving}
+          wide
+        >
+          <div className="admin-modal-form">
+            <div className="finance-type-toggle">
+              <button
+                type="button"
+                className={`finance-type-toggle-btn ${categoryTab === "income" ? "active income" : ""}`}
+                onClick={() => { setCategoryTab("income"); setCategoryError(null); }}
+                disabled={categorySaving}
+              >
+                <ArrowUpCircle size={16} />
+                {mn ? "Орлого" : "Income"} ({categoryDraft.income.length})
+              </button>
+              <button
+                type="button"
+                className={`finance-type-toggle-btn ${categoryTab === "expense" ? "active expense" : ""}`}
+                onClick={() => { setCategoryTab("expense"); setCategoryError(null); }}
+                disabled={categorySaving}
+              >
+                <ArrowDownCircle size={16} />
+                {mn ? "Зарлага" : "Expense"} ({categoryDraft.expense.length})
+              </button>
+            </div>
+
+            <div className="finance-recurring-list" style={{ maxHeight: "45vh", overflowY: "auto" }}>
+              {categoryDraft[categoryTab].map((category, index, list) => (
+                <div key={category.id} className="finance-recurring-row">
+                  <div className="finance-recurring-row-main">
+                    <strong>{mn ? category.mn : category.en}</strong>
+                    <small>
+                      {mn ? category.en : category.mn}
+                      {category.system && ` · ${mn ? "Автомат борлуулалт энд бүртгэгддэг" : "Automatic sales post here"}`}
+                    </small>
+                  </div>
+                  <div className="admin-table-actions">
+                    <button
+                      type="button"
+                      className="admin-icon-btn admin-icon-btn-neutral"
+                      onClick={() => moveDraftCategory(index, -1)}
+                      disabled={categorySaving || index === 0}
+                      title={mn ? "Дээш" : "Move up"}
+                    >
+                      <ArrowUp size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className="admin-icon-btn admin-icon-btn-neutral"
+                      onClick={() => moveDraftCategory(index, 1)}
+                      disabled={categorySaving || index === list.length - 1}
+                      title={mn ? "Доош" : "Move down"}
+                    >
+                      <ArrowDown size={14} />
+                    </button>
+                    {category.system ? (
+                      <span
+                        className="admin-icon-btn admin-icon-btn-neutral"
+                        title={mn ? "Автомат борлуулалтад ашиглагддаг тул хасах боломжгүй" : "Used by automatic sales; cannot be removed"}
+                      >
+                        <Lock size={14} />
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="admin-icon-btn"
+                        onClick={() => removeDraftCategory(category.id)}
+                        disabled={categorySaving}
+                        title={mn ? "Хасах" : "Remove"}
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <form
+              className="admin-form-grid"
+              onSubmit={(e) => { e.preventDefault(); addDraftCategory(); }}
+            >
+              <label className="admin-field">
+                <span>{mn ? "Шинэ ангилал (монгол)" : "New category (Mongolian)"}</span>
+                <input
+                  type="text"
+                  value={newCategoryMn}
+                  onChange={(e) => setNewCategoryMn(e.target.value)}
+                  disabled={categorySaving}
+                />
+              </label>
+              <label className="admin-field">
+                <span>{mn ? "Англи нэр (заавал биш)" : "English name (optional)"}</span>
+                <input
+                  type="text"
+                  value={newCategoryEn}
+                  onChange={(e) => setNewCategoryEn(e.target.value)}
+                  disabled={categorySaving}
+                />
+              </label>
+              <div>
+                <button type="submit" className="btn btn-outline" disabled={categorySaving}>
+                  <Plus size={16} />
+                  {categoryTab === "income"
+                    ? (mn ? "Орлогын ангилал нэмэх" : "Add income category")
+                    : (mn ? "Зарлагын ангилал нэмэх" : "Add expense category")}
+                </button>
+              </div>
+            </form>
+
+            {categoryError && <p className="sale-modal-error">{categoryError}</p>}
+
+            <div className="admin-modal-footer">
+              <button type="button" className="btn btn-outline" onClick={() => setCategoryDraft(null)} disabled={categorySaving}>
+                {mn ? "Болих" : "Cancel"}
+              </button>
+              <button type="button" className="btn btn-primary" onClick={handleCategorySave} disabled={categorySaving}>
+                {categorySaving ? (mn ? "Хадгалж байна..." : "Saving...") : (mn ? "Хадгалах" : "Save")}
+              </button>
+            </div>
+          </div>
         </AdminModal>
       )}
     </>

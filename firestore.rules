@@ -535,6 +535,12 @@ service cloud.firestore {
       allow create, update, delete: if hasPrivilegedProfileRole();
     }
 
+    // Finance: the admin-managed income/expense category lists (doc "categories").
+    match /financeSettings/{documentId} {
+      allow read: if hasPrivilegedProfileRole();
+      allow create, update, delete: if hasPrivilegedProfileRole();
+    }
+
     // Finance: Fixed-asset register and its monthly depreciation runs. Every change to
     // either also posts to journalEntries in the same write, so they are admin-only too.
     match /fixedAssets/{assetId} {
