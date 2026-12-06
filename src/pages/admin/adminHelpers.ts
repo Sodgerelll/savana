@@ -291,3 +291,24 @@ export function getManagedJournalTitle(entry: JournalEntry, language: "MN" | "EN
 export function getManagedJournalCategory(entry: JournalEntry, language: "MN" | "EN") {
   return getLocalizedManagedText(language, entry.categoryEn, entry.categoryMn);
 }
+
+/**
+ * Where an order came from, in the shop's own words.
+ *
+ * The column used to show how the customer signed in, which reads "Зочин" for a
+ * Messenger order and "Зочин" for a website one — the same word for the two
+ * things an owner most wants to tell apart.
+ */
+export const ORDER_SOURCE_LABELS: Record<string, { mn: string; en: string }> = {
+  web: { mn: "Вэб сайт", en: "Website" },
+  messenger: { mn: "Messenger", en: "Messenger" },
+  facebook: { mn: "Facebook", en: "Facebook" },
+  instagram: { mn: "Instagram", en: "Instagram" },
+  phone: { mn: "Утсаар", en: "Phone" },
+  email: { mn: "И-мэйл", en: "Email" },
+  walk_in: { mn: "Дэлгүүрт", en: "Walk-in" },
+};
+
+export function orderSourceLabel(source: string, language: string): string {
+  return ORDER_SOURCE_LABELS[source]?.[language === "MN" ? "mn" : "en"] ?? source;
+}

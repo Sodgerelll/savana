@@ -4625,6 +4625,46 @@ select.admin-search-input {
 }
 
 /* ── CRM overview ────────────────────────────────────────────────── */
+/*
+ * Type scale on this page — nothing under 0.75rem (12px):
+ *   0.75rem  badges, tiny counts
+ *   0.8rem   secondary lines (dates, sub-lines, footnotes, table headers)
+ *   0.875rem body text in rows and lists
+ *   0.925rem lines under the KPI figures (numbers in them bold, in the tile's colour)
+ *   1.05rem  card titles
+ *   1.75rem  headline figures
+ * Text colours: #1f2937 primary, #374151 body, #4b5563 secondary (7.5:1 on white).
+ * The bright tone colours are only ever fills; tone text uses the darker inks set in
+ * CrmOverviewPage.tsx (TONES), each 4.5:1 or better.
+ */
+
+.crm-ov-section {
+  font-size: 0.875rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  padding-bottom: 6px;
+  border-bottom: 2px solid #e5e7eb;
+  margin-bottom: 12px;
+}
+
+.crm-ov-kpi-row {
+  margin-bottom: 1.5rem;
+}
+
+.crm-ov-kpi-row-tight {
+  margin-bottom: 0.5rem;
+}
+
+.crm-ov-grid {
+  margin-bottom: 1.5rem;
+}
+
+.crm-ov-column {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  min-width: 0;
+}
 
 .crm-ov-card-body {
   padding: 0 1.4rem 1.4rem;
@@ -4633,13 +4673,93 @@ select.admin-search-input {
   min-width: 0;
 }
 
-.crm-ov-kpi {
-  background: #ffffffcc;
-  border-radius: 14px;
-  padding: 1rem 1.1rem;
+.crm-ov-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.crm-ov-stack-tight {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+/* Card heading */
+.crm-ov-card-title-wrap {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.crm-ov-card-icon {
+  display: inline-flex;
+  padding-top: 2px;
+  flex-shrink: 0;
+}
+
+.admin-data-card-head h2.crm-ov-card-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1.3;
+  color: #1f2937;
+}
+
+.crm-ov-card-sub {
+  margin: 2px 0 0;
+  font-size: 0.85rem;
+  line-height: 1.4;
+  color: #4b5563;
+}
+
+.crm-ov-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0.4rem 0.85rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  font-family: inherit;
+  color: var(--color-accent);
+  background: rgba(90, 81, 3, 0.07);
+  border: 1px solid rgba(90, 81, 3, 0.2);
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s;
+}
+
+.crm-ov-link:hover {
+  background: rgba(90, 81, 3, 0.13);
+}
+
+.crm-ov-link:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.crm-ov-empty {
+  margin: 0;
+  padding: 0.25rem 1.4rem 1.4rem;
+  font-size: 0.875rem;
+  color: #4b5563;
+}
+
+.crm-ov-empty-inline {
+  padding: 0;
+}
+
+/* KPI tiles */
+.crm-ov-kpi {
+  background: #ffffffd9;
+  border: 1.5px solid rgba(183, 185, 167, 0.65);
+  border-radius: 14px;
+  padding: 1rem 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   min-width: 0;
   box-shadow: 0 2px 12px rgba(58, 52, 18, 0.06);
 }
@@ -4652,68 +4772,329 @@ select.admin-search-input {
 }
 
 .crm-ov-kpi-label {
-  font-size: 0.72rem;
+  font-size: 0.875rem;
   font-weight: 600;
-  color: #6b7280;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  line-height: 1.35;
+  color: #374151;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.crm-ov-kpi-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: #6b7280;
 }
 
 .crm-ov-kpi-value {
   font-size: 1.75rem;
   line-height: 1.1;
   font-family: var(--font-heading);
+  color: #1f2937;
   overflow-wrap: anywhere;
 }
 
 .crm-ov-kpi-sub {
-  font-size: 0.72rem;
-  color: #9ca3af;
+  font-size: 0.925rem;
+  line-height: 1.45;
+  color: #4b5563;
   overflow-wrap: anywhere;
+}
+
+/* A number inside the sub-line: bold, a touch larger, in the card's colour
+   (--kpi-ink, set by the tile) or dark when the tile is neutral. */
+.crm-ov-kpi-num {
+  font-size: 1.05em;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--kpi-ink, #1f2937);
+}
+
+/* Month picker in the CRM overview's top bar. */
+.crm-ov-month-nav {
+  gap: 0.5rem;
+  margin-bottom: 0;
+  flex-wrap: wrap;
+}
+
+.crm-ov-month-nav h2 {
+  min-width: 160px;
+  color: #1f2937;
+}
+
+.crm-ov-footnote {
+  margin: 0 0 1.5rem;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: #4b5563;
+}
+
+.crm-ov-footnote-inline {
+  margin: 0;
+}
+
+/* Badges (transaction type, order status) */
+.crm-ov-badge {
+  display: inline-block;
+  flex-shrink: 0;
+  padding: 0.15rem 0.55rem;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+/* "Label ……… 12 (40%)" over a bar */
+.crm-ov-share-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 5px;
+  font-size: 0.875rem;
+}
+
+.crm-ov-share-head span {
+  color: #374151;
+  font-weight: 500;
+}
+
+.crm-ov-share-head strong {
+  white-space: nowrap;
+}
+
+.crm-ov-share-head small,
+.crm-ov-channel-head small,
+.crm-ov-status-summary small {
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.crm-ov-share-track {
+  height: 8px;
+  background: #e5e7eb;
+  border-radius: 99px;
+  overflow: hidden;
+}
+
+.crm-ov-share-track > div {
+  height: 100%;
+  border-radius: 99px;
+  transition: width 0.3s;
+}
+
+/* Website vs Messenger card. */
+.crm-ov-split-bar {
+  display: flex;
+  height: 12px;
+  border-radius: 99px;
+  overflow: hidden;
+  background: #e5e7eb;
+}
+
+.crm-ov-split-bar > div {
+  height: 100%;
+  transition: width 0.3s;
+}
+
+/* A thin white seam between neighbouring channels. */
+.crm-ov-split-bar > div + div {
+  border-left: 2px solid #fff;
+}
+
+.crm-ov-channel-row {
+  padding: 0.7rem 0.85rem;
+  background: #f9fafb;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+}
+
+.crm-ov-channel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  font-size: 0.95rem;
+  margin-bottom: 6px;
+}
+
+.crm-ov-channel-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  color: #1f2937;
+}
+
+.crm-ov-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.crm-ov-channel-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 1.1rem;
+  font-size: 0.85rem;
+  color: #4b5563;
+}
+
+.crm-ov-channel-stats strong {
+  color: #1f2937;
+}
+
+/* Order status card: three headline counts above the stage bars. */
+.crm-ov-status-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.6rem;
+  margin-bottom: 4px;
+}
+
+.crm-ov-status-summary > div,
+.crm-ov-mini {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0.6rem 0.75rem;
+  background: #f9fafb;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  min-width: 0;
+}
+
+.crm-ov-status-summary span,
+.crm-ov-mini span {
+  font-size: 0.8rem;
+  line-height: 1.35;
+  color: #4b5563;
+}
+
+.crm-ov-status-summary strong,
+.crm-ov-mini strong {
+  font-size: 1.3rem;
+  line-height: 1.2;
+  color: #1f2937;
+}
+
+.crm-ov-mini-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.6rem;
+  margin-top: 2px;
+}
+
+@media (max-width: 560px) {
+  .crm-ov-status-summary {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Tables */
+.admin-data-table.crm-ov-table {
+  min-width: 0;
+  font-size: 0.875rem;
+}
+
+/* Needs to out-specify `.admin-data-table thead th`, which sets tiny spaced capitals. */
+.crm-ov-table thead th {
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  color: #4b5563;
+}
+
+.crm-ov-table thead th.crm-ov-num,
+.crm-ov-table tbody td.crm-ov-num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.crm-ov-strong {
+  font-weight: 700;
+}
+
+.crm-ov-table tbody td.crm-ov-muted {
+  color: #4b5563;
+}
+
+.crm-ov-rank {
+  font-weight: 700;
+}
+
+.crm-ov-col-pct-cell {
+  padding-left: 8px;
+}
+
+.crm-ov-name-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.crm-ov-name-cell strong {
+  font-size: 0.9rem;
+  color: #1f2937;
+}
+
+.crm-ov-name-cell span {
+  font-size: 0.8rem;
+  color: #4b5563;
 }
 
 .crm-ov-bar {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
 }
 
 .crm-ov-bar-track {
   flex: 1;
-  height: 4px;
+  height: 6px;
   min-width: 40px;
   background: #e5e7eb;
   border-radius: 99px;
   overflow: hidden;
 }
 
+.crm-ov-bar-track > div {
+  height: 100%;
+  border-radius: 99px;
+  transition: width 0.3s;
+}
+
 .crm-ov-bar-pct {
-  font-size: 0.7rem;
+  font-size: 0.8rem;
   font-weight: 700;
-  min-width: 34px;
+  min-width: 38px;
   text-align: right;
 }
 
-/* Needs to out-specify `.admin-data-table thead th`, which forces text-align: left. */
 .crm-ov-table thead th.crm-ov-col-rank {
-  width: 28px;
+  width: 32px;
 }
 
 .crm-ov-table thead th.crm-ov-col-pct {
-  width: 118px;
+  width: 128px;
   text-align: right;
 }
 
+/* Recent transactions */
 .crm-ov-tx-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
-  padding: 0.55rem 0.75rem;
-  border-radius: 8px;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
 }
 
 .crm-ov-tx-main {
@@ -4721,23 +5102,58 @@ select.admin-search-input {
   min-width: 0;
 }
 
+.crm-ov-tx-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 3px;
+  min-width: 0;
+}
+
+.crm-ov-tx-title strong {
+  font-size: 0.9rem;
+  color: #1f2937;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.crm-ov-tx-meta {
+  font-size: 0.8rem;
+  color: #4b5563;
+}
+
 .crm-ov-tx-side {
   text-align: right;
   white-space: nowrap;
 }
 
+.crm-ov-tx-amount {
+  font-weight: 700;
+  font-size: 0.95rem;
+  color: #1f2937;
+}
+
+.crm-ov-tx-status {
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+/* Online order pipeline */
 .crm-ov-order-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
-  padding: 0.45rem 0.65rem;
-  border-radius: 7px;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
 }
 
 .crm-ov-order-id {
   font-family: monospace;
-  font-size: 0.75rem;
+  font-size: 0.85rem;
+  color: #1f2937;
   flex: 0 1 auto;
   min-width: 110px;
   overflow: hidden;
@@ -4751,14 +5167,22 @@ select.admin-search-input {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.78rem;
+  font-size: 0.875rem;
   color: #374151;
 }
 
 .crm-ov-order-amount {
   font-weight: 700;
-  font-size: 0.78rem;
+  font-size: 0.875rem;
+  color: #1f2937;
   white-space: nowrap;
+}
+
+.crm-ov-more {
+  margin: 0;
+  text-align: center;
+  font-size: 0.8rem;
+  color: #4b5563;
 }
 
 /* Single-column layout: let the order number ellipsize rather than push the row
@@ -4803,36 +5227,41 @@ select.admin-search-input {
     padding: 0 0.85rem 1rem;
   }
 
+  .crm-ov-empty {
+    padding: 0.25rem 0.85rem 1rem;
+  }
+
   .crm-ov-kpi {
-    padding: 0.85rem 0.9rem;
+    padding: 0.85rem 0.95rem;
   }
 
   .crm-ov-kpi-value {
-    font-size: 1.45rem;
+    font-size: 1.5rem;
   }
 
   .crm-ov-tx-row {
-    padding: 0.5rem 0.6rem;
+    padding: 0.55rem 0.65rem;
     gap: 8px;
   }
 
-  /* Denser cells so the overview tables fit without a nested sideways scroll. */
+  /* Denser cells so the overview tables fit without a nested sideways scroll —
+     tighter padding, never smaller type. */
   .crm-ov-table thead th,
   .crm-ov-table tbody td {
     padding: 0.6rem 0.55rem;
   }
 
   .crm-ov-table thead th {
-    font-size: 0.6rem;
-    letter-spacing: 0.05em;
+    font-size: 0.75rem;
+    letter-spacing: 0;
   }
 
   .crm-ov-table thead th.crm-ov-col-rank {
-    width: 20px;
+    width: 22px;
   }
 
   .crm-ov-table thead th.crm-ov-col-pct {
-    width: 72px;
+    width: 84px;
   }
 
   .crm-ov-bar-track {
@@ -4840,8 +5269,8 @@ select.admin-search-input {
   }
 
   .crm-ov-bar-pct {
-    font-size: 0.65rem;
-    min-width: 26px;
+    font-size: 0.75rem;
+    min-width: 32px;
   }
 }
 

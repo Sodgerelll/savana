@@ -2,29 +2,8 @@
 import { useMemo, useState } from "react";
 import { Pencil, RotateCcw, Trash2, Truck } from "lucide-react";
 import type { AdminCtx } from "./adminShellTypes";
-import { getProductLabel } from "./adminHelpers";
+import { getProductLabel, orderSourceLabel as sourceLabel } from "./adminHelpers";
 import { hasReturnableQuantity } from "../../lib/returns";
-
-/**
- * Where an order came from, in the shop's own words.
- *
- * The column used to show how the customer signed in, which reads "Зочин" for a
- * Messenger order and "Зочин" for a website one — the same word for the two
- * things an owner most wants to tell apart.
- */
-const SOURCE_LABELS: Record<string, { mn: string; en: string }> = {
-  web: { mn: "Вэб сайт", en: "Website" },
-  messenger: { mn: "Messenger", en: "Messenger" },
-  facebook: { mn: "Facebook", en: "Facebook" },
-  instagram: { mn: "Instagram", en: "Instagram" },
-  phone: { mn: "Утсаар", en: "Phone" },
-  email: { mn: "И-мэйл", en: "Email" },
-  walk_in: { mn: "Дэлгүүрт", en: "Walk-in" },
-};
-
-function sourceLabel(source: string, language: string): string {
-  return SOURCE_LABELS[source]?.[language === "MN" ? "mn" : "en"] ?? source;
-}
 
 export default function OrdersPage({ ctx }: { ctx: AdminCtx }) {
   const {
