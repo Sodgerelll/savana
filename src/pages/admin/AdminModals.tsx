@@ -6314,12 +6314,18 @@ export default function AdminModals({ ctx }: { ctx: AdminCtx }) {
           </strong>
         </div>
         <div className="admin-order-items">
-          {orderModal.draft.items.map((item: any, itemIndex: any)=> (
+          {orderModal.draft.items.map((item: any, itemIndex: any)=> {
+            // Chat and manually entered orders save no picture on the line (product
+            // photos are data URIs, too big for the order document), so the
+            // catalogue's current photo stands in for it.
+            const catalogueProduct = item.image ? null : products.find((p: any)=> p.id === item.productId);
+            const itemImage = item.image || (catalogueProduct ? getProductPrimaryImage(catalogueProduct) : "");
+            return (
             <div key={`${item.productId}-${item.variant ?? "default"}-${itemIndex}`} className="admin-order-item">
               <div className="admin-order-item-main">
                 <div className="admin-order-item-thumb">
-                  {item.image ? (
-                    <img src={item.image} alt={item.name} />
+                  {itemImage ? (
+                    <img src={itemImage} alt={item.name} />
                   ) : (
                     <span>{item.name.slice(0, 1).toUpperCase()}</span>
                   )}
@@ -6347,7 +6353,8 @@ export default function AdminModals({ ctx }: { ctx: AdminCtx }) {
                 </div>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
         <div className="admin-order-totals">
           <div className="admin-order-totals-row">
