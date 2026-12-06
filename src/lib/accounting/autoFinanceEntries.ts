@@ -79,6 +79,19 @@ function channelResolver(sources: IncomeSources | undefined): ChannelResolver {
   };
 }
 
+/**
+ * Journal sources that belong to contract sellers (гэрээт борлуулагч): goods handed over on
+ * account and the money they later pay for them. Their revenue is booked the day the goods
+ * are transferred — long before the seller has sold anything — so in the income/expense
+ * ledger they are shown on what was actually received instead: only the money that landed
+ * in a cash/bank account ("Төлсөн дүн"). The transferred value, returns and discounts stay
+ * in the journal and the trial balance but produce no ledger row here.
+ */
+const SELLER_SOURCES = new Set(["customerTransaction", "transfer", "payment"]);
+
+/** Accounts money is received into (cash, bank, payment-gateway clearing). */
+const MONEY_ACCOUNTS = new Set<string>([ACCOUNT_CODES.CASH, ACCOUNT_CODES.BANK, ACCOUNT_CODES.CLEARING]);
+
 function entryDate(entry: JournalEntryRecord): string | null {
   const raw = entry.date ?? entry.createdAt;
   if (!raw) return null;
@@ -91,6 +104,8 @@ function entryDate(entry: JournalEntryRecord): string | null {
  * - net credit on a revenue account (4100/4200/4300) → income row
  * - net debit on sales returns (4910) → expense row ("Буцаалт")
  * - depreciation (5200) and fixed-asset disposal gain/loss (4950/5950) → non-cash rows
+ * - contract-seller sources (see SELLER_SOURCES) → only the money received, as income
+ *   ("Гэрээт борлуулагч"); their revenue, returns and discounts are left out
  * Reversal entries naturally produce the mirrored row, so a cancelled sale
  * shows up as a matching expense line rather than silently disappearing.
  * COGS / inventory / VAT movements are intentionally skipped — they belong to
@@ -103,9 +118,30 @@ export function deriveAutoFinanceEntries(
   const rows: AutoFinanceEntry[] = [];
   const channelOf = channelResolver(sources);
 
+  // Seller money, netted per source document and day: editing a transaction (recording a
+  // payment included) reverses its entry and posts a new one on the same day, and only the
+  // difference between the two is money that actually moved.
+  const sellerCash = new Map<string, { sourceType: string; sourceId: string; date: string; net: number; note: string }>();
+
   for (const entry of journalEntries) {
     const date = entryDate(entry);
     if (!date) continue;
+
+    if (SELLER_SOURCES.has(entry.sourceType)) {
+      let net = 0;
+      for (const line of entry.lines) {
+        if (MONEY_ACCOUNTS.has(line.accountCode)) net += line.debit - line.credit;
+      }
+      if (net === 0) continue;
+      const key = `${entry.sourceType}:${entry.sourceId}:${date}`;
+      const bucket = sellerCash.get(key) ?? { sourceType: entry.sourceType, sourceId: entry.sourceId, date, net: 0, note: "" };
+      bucket.net += net;
+      // The entry that brought money in describes it best ("Төлбөр бүртгэсэн: …"); a
+      // reversal's "хуучин бичилтийг цуцаллаа" only names what it cancels.
+      if (!bucket.note || (net > 0 && !entry.reversalOf)) bucket.note = entry.description || entry.sourceNumber;
+      sellerCash.set(key, bucket);
+      continue;
+    }
 
     for (const code of Object.keys(REVENUE_FALLBACK)) {
       let net = 0;
@@ -166,6 +202,22 @@ export function deriveAutoFinanceEntries(
         nonCash: true,
       });
     }
+  }
+
+  const sellerCategory = incomeCategoryLabel("agent", sources?.categories);
+  for (const bucket of sellerCash.values()) {
+    if (bucket.net === 0) continue;
+    rows.push({
+      id: `auto-${bucket.sourceType}-${bucket.sourceId}-${bucket.date}-cash`,
+      type: bucket.net > 0 ? "income" : "expense",
+      amount: Math.abs(bucket.net),
+      category: bucket.net > 0 ? sellerCategory.mn : "Цуцлалт",
+      categoryEn: bucket.net > 0 ? sellerCategory.en : "Reversal",
+      note: bucket.note,
+      date: bucket.date,
+      sourceType: bucket.sourceType,
+      auto: true,
+    });
   }
 
   return rows;

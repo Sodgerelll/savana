@@ -115,8 +115,8 @@ export default function FinancePage({ ctx }: { ctx: AdminCtx }) {
   const weekdays = mn ? WEEKDAYS_MN : WEEKDAYS_EN;
   const monthPrefix = `${viewYear}-${String(viewMonth + 1).padStart(2, "0")}`;
 
-  // Automated rows posted by the double-entry journal (online orders, wholesale
-  // transfers, direct/POS sales) merged with manually recorded entries.
+  // Automated rows posted by the double-entry journal (online orders, direct/POS sales, and
+  // the money contract sellers actually paid) merged with manually recorded entries.
   const autoEntries = useMemo(
     () =>
       deriveAutoFinanceEntries((journalEntries ?? []) as any[], {
@@ -164,6 +164,22 @@ export default function FinancePage({ ctx }: { ctx: AdminCtx }) {
     () => computeDiscountStats({ orders, sales, directSales, customerTransactions }, monthPrefix),
     [orders, sales, directSales, customerTransactions, monthPrefix],
   );
+
+  // Goods handed to contract sellers this month, at the value they now owe for them (the
+  // same grandTotal the seller screen sums as "Нийт шилжүүлсэн дүн"). Kept out of income —
+  // the ledger only counts what they have actually paid.
+  const monthTransferred = useMemo(() => {
+    let amount = 0;
+    let count = 0;
+    for (const tx of (customerTransactions as any[]) ?? []) {
+      if (tx.type !== "delivery") continue;
+      const date = String(tx.transactionDate ?? tx.createdAt ?? "");
+      if (!date.startsWith(monthPrefix)) continue;
+      amount += Number(tx.totals?.grandTotal) || 0;
+      count += 1;
+    }
+    return { amount, count };
+  }, [customerTransactions, monthPrefix]);
 
   const tableEntries = useMemo(() => {
     let list = selectedDay ? monthEntries.filter((e) => e.date === selectedDay) : monthEntries;
@@ -495,6 +511,15 @@ export default function FinancePage({ ctx }: { ctx: AdminCtx }) {
               {monthDiscounts.total.count} {mn ? "хямдралтай борлуулалт" : "discounted sales"}
             </small>
           )}
+        </div>
+        <div className="admin-summary-card">
+          <span>{mn ? "Шилжүүлсэн авлага" : "Transferred receivable"}</span>
+          <strong>{formatStorePrice(monthTransferred.amount)}</strong>
+          <small style={{ color: "#888" }}>
+            {monthTransferred.count > 0
+              ? `${monthTransferred.count} ${mn ? "шилжүүлэг · орлогод ороогүй" : "transfers · not in income"}`
+              : mn ? "Гэрээт борлуулагчид" : "To contract sellers"}
+          </small>
         </div>
         <div className="admin-summary-card">
           <span>{mn ? "Бүртгэлийн тоо" : "Entries"}</span>

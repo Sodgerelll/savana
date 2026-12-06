@@ -79,3 +79,92 @@ describe("deriveAutoFinanceEntries — income categories by sales channel", () =
     }
   });
 });
+
+describe("deriveAutoFinanceEntries — contract sellers count only the money received", () => {
+  const C = ACCOUNT_CODES;
+  function entry(
+    id: string,
+    sourceType: string,
+    sourceId: string,
+    lines: Array<[string, number, number]>,
+    extra: Partial<JournalEntryRecord> = {},
+  ): JournalEntryRecord {
+    return {
+      ...revenueEntry(sourceType, sourceId, C.REVENUE_WHOLESALE),
+      id,
+      description: id,
+      lines: lines.map(([accountCode, debit, credit]) => ({ accountCode, debit, credit }) as any),
+      ...extra,
+    };
+  }
+
+  it("an unpaid transfer to a seller is not income", () => {
+    const rows = deriveAutoFinanceEntries([
+      entry("delivery", "customerTransaction", "d1", [[C.AR, 500000, 0], [C.REVENUE_WHOLESALE, 0, 500000]]),
+    ]);
+    expect(rows).toEqual([]);
+  });
+
+  it("a transfer partly paid up front shows only the paid part", () => {
+    const rows = deriveAutoFinanceEntries([
+      entry("delivery", "customerTransaction", "d1", [
+        [C.CASH, 100000, 0],
+        [C.AR, 400000, 0],
+        [C.REVENUE_WHOLESALE, 0, 500000],
+      ]),
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ type: "income", amount: 100000, category: "Гэрээт борлуулагч" });
+  });
+
+  it("a recorded seller sale shows its paid amount; the discount and returns do not show", () => {
+    const rows = deriveAutoFinanceEntries([
+      entry("settle", "customerTransaction", "s1", [
+        [C.BANK, 270000, 0],
+        [C.SALES_RETURNS, 30000, 0],
+        [C.AR, 0, 300000],
+      ]),
+      entry("return", "customerTransaction", "r1", [[C.SALES_RETURNS, 200000, 0], [C.AR, 0, 200000]]),
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ type: "income", amount: 270000 });
+  });
+
+  it("a payment recorded through the edit path counts only the new money", () => {
+    const rows = deriveAutoFinanceEntries([
+      entry("reversal", "customerTransaction", "d1", [
+        [C.REVENUE_WHOLESALE, 500000, 0],
+        [C.CASH, 0, 100000],
+        [C.AR, 0, 400000],
+      ], { reversalOf: "old", date: "2026-12-01" }),
+      entry("repost", "customerTransaction", "d1", [
+        [C.CASH, 250000, 0],
+        [C.AR, 250000, 0],
+        [C.REVENUE_WHOLESALE, 0, 500000],
+      ], { date: "2026-12-01" }),
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ type: "income", amount: 150000, date: "2026-12-01", note: "repost" });
+  });
+
+  it("a deleted seller sale shows its money going back out as a reversal", () => {
+    const rows = deriveAutoFinanceEntries([
+      entry("undo", "customerTransaction", "s1", [[C.AR, 270000, 0], [C.CASH, 0, 270000]], { reversalOf: "x" }),
+    ]);
+    expect(rows[0]).toMatchObject({ type: "expense", amount: 270000, category: "Цуцлалт" });
+  });
+
+  it("a payment from the transfers module is income", () => {
+    const rows = deriveAutoFinanceEntries([
+      entry("pay", "payment", "p1", [[C.CASH, 80000, 0], [C.AR, 0, 80000]]),
+    ]);
+    expect(rows[0]).toMatchObject({ type: "income", amount: 80000, category: "Гэрээт борлуулагч" });
+  });
+
+  it("other channels still book revenue as before", () => {
+    const rows = deriveAutoFinanceEntries([
+      entry("sale", "sale", "x", [[C.CASH, 50000, 0], [C.REVENUE_DIRECT, 0, 50000]]),
+    ]);
+    expect(rows[0]).toMatchObject({ type: "income", amount: 50000 });
+  });
+});
