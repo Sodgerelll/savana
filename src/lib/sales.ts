@@ -217,6 +217,17 @@ export interface CreatedSale {
   saleNumber: string;
 }
 
+/**
+ * Lets the caller tie its own document to the sale in the same transaction: `guard` reads
+ * (and may throw to abort) before anything is written, `alsoWrite` adds writes once the sale
+ * is in place. Used by chat-lead conversion so a lead can never end up with two sales, or
+ * with a sale but still marked new.
+ */
+export interface CreateSaleHooks {
+  guard?: (t: Transaction) => Promise<void>;
+  alsoWrite?: (t: Transaction, saleId: string) => void;
+}
+
 /** A sale is settled — and therefore posted to the ledger — as soon as it leaves "new". */
 export function isSaleSettled(status: SaleStatus): boolean {
   return status !== "new";
@@ -495,7 +506,7 @@ function currentActorUid(fallback: string): string {
  * Throws InsufficientStockError before writing anything when the items exceed what is in
  * stock, so a settled sale can never oversell.
  */
-export async function createSale(input: SaleDraftInput): Promise<CreatedSale> {
+export async function createSale(input: SaleDraftInput, hooks: CreateSaleHooks = {}): Promise<CreatedSale> {
   const saleRef = doc(collection(db, SALES_COLLECTION));
   const settled = isSaleSettled(input.status);
 
@@ -504,6 +515,10 @@ export async function createSale(input: SaleDraftInput): Promise<CreatedSale> {
   const entryNumber = settled ? await generateJournalEntryNumber() : null;
 
   await runTransaction(db, async (t) => {
+    // The caller's reads come first: a transaction must finish reading before it writes.
+    if (hooks.guard) {
+      await hooks.guard(t);
+    }
     const states = settled ? await loadStockStates(t, [input.items]) : new Map<number | string, ProductStockState>();
     const cogsAmount = settled ? cogsForMovements(states, movementsForItems(input.items)) : 0;
 
@@ -548,6 +563,7 @@ export async function createSale(input: SaleDraftInput): Promise<CreatedSale> {
     });
 
     states.forEach((state) => writeProductStock(t, state));
+    hooks.alsoWrite?.(t, saleRef.id);
   });
 
   return { id: saleRef.id, saleNumber };

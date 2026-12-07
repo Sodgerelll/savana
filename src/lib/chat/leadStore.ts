@@ -15,6 +15,9 @@ import {
 import { db } from "../firebase";
 import { createSale, type SaleChannel, type SaleItemPayload } from "../sales";
 import { DEFAULT_ADDRESS_REGION } from "../checkoutAddress";
+import { applyDiscount, isDiscountActive, localDateKey } from "../storefrontHelpers";
+import { calculateVat, normalizeVatMode, type VatMode } from "../vat";
+import type { Discount } from "../../data/products";
 
 import {
   CHAT_COLLECTIONS,
@@ -142,15 +145,57 @@ export interface LeadConversionResult {
 
 export class LeadConversionError extends Error {}
 
+/** The catalogue fields a lead is priced from. */
+export interface LeadCatalogProduct {
+  id: number;
+  name: string;
+  price: number;
+  category: string;
+  images: string[];
+  status?: string;
+  variants?: Array<{ name: string; price?: number | null }>;
+}
+
+/**
+ * The shop settings a converted lead is billed by — the same ones the checkout and the
+ * bot's own orders use (api/_lib/orderPricing.ts, api/chat/_lib/chatOrder.ts), so the sale
+ * says what the customer was told in the chat.
+ */
+export interface LeadPricingSettings {
+  shippingFee: number;
+  freeShippingThreshold?: number;
+  vatMode?: VatMode;
+  discounts?: Discount[];
+  /** `YYYY-MM-DD`, local. Defaults to today. */
+  today?: string;
+}
+
+/** The lowest price any of the product's discounts running today leaves. */
+function discountedPrice(listPrice: number, productId: number, discounts: Discount[], today: string): number {
+  let best = listPrice;
+  for (const discount of discounts) {
+    if (discount.productId !== productId || !isDiscountActive(discount, today)) continue;
+    best = Math.min(best, applyDiscount(listPrice, discount));
+  }
+  return best;
+}
+
 /**
  * Prices the lead's items against the live catalog.
  *
  * The lead only records what the customer asked for by name — what it costs is
  * decided here, at conversion time, so a stale chat cannot lock in an old price.
+ *
+ * Mirrors the server's pricing: a sized product is charged at its size's price (its own
+ * base price is often a different size's figure), and today's discount applies. A size
+ * that cannot be settled — none named on a product sold in several, or one the catalogue
+ * no longer has — throws, because guessing it would bill the wrong amount.
  */
 export function priceLeadItems(
   items: ChatLeadItem[],
-  products: Array<{ id: number; name: string; price: number; category: string; images: string[] }>,
+  products: LeadCatalogProduct[],
+  discounts: Discount[] = [],
+  today: string = localDateKey(),
 ): { priced: SaleItemPayload[]; unmatched: string[] } {
   const priced: SaleItemPayload[] = [];
   const unmatched: string[] = [];
@@ -162,20 +207,51 @@ export function priceLeadItems(
         product.name.toLowerCase() === item.name.trim().toLowerCase(),
     );
 
-    if (!match || match.price <= 0) {
+    if (!match || match.status === "inactive") {
       unmatched.push(item.name);
       continue;
     }
+
+    const variants = Array.isArray(match.variants) ? match.variants : [];
+    let variantName = item.variant?.trim() ? item.variant.trim() : null;
+    let listPrice = Number(match.price ?? 0);
+
+    if (!variantName && variants.length > 0) {
+      if (variants.length !== 1) {
+        throw new LeadConversionError(
+          `"${match.name}" — хэмжээ сонгогдоогүй байна (${variants.map((v) => v.name).join(", ")}). ` +
+            "Борлуулалт хэсгээс гараар бүртгэнэ үү.",
+        );
+      }
+      variantName = variants[0].name;
+    }
+
+    if (variantName) {
+      const variant = variants.find((entry) => entry.name === variantName);
+      if (!variant) {
+        throw new LeadConversionError(`"${match.name}" — "${variantName}" хэмжээ каталогт олдсонгүй.`);
+      }
+      listPrice = Number(variant.price ?? match.price ?? 0);
+    }
+
+    if (!Number.isFinite(listPrice) || listPrice <= 0) {
+      unmatched.push(item.name);
+      continue;
+    }
+
+    listPrice = Math.round(listPrice);
+    const unitPrice = discountedPrice(listPrice, match.id, discounts, today);
 
     priced.push({
       productId: match.id,
       name: match.name,
       category: match.category,
       image: match.images[0] ?? null,
-      variant: item.variant,
+      variant: variantName,
       quantity: item.quantity,
-      unitPrice: match.price,
-      lineTotal: match.price * item.quantity,
+      unitPrice,
+      ...(unitPrice < listPrice ? { originalUnitPrice: listPrice } : {}),
+      lineTotal: unitPrice * item.quantity,
     });
   }
 
@@ -189,13 +265,17 @@ export function priceLeadItems(
  * ledger on its own. The sale is created at status `new` (unsettled), so the
  * admin still confirms payment through the normal Sales flow before anything
  * reaches the journal.
+ *
+ * The sale and the lead's "converted" mark are written in one transaction, which
+ * also re-reads the lead: two admins (or two tabs) converting the same lead get
+ * one sale, and a failure leaves neither half behind.
  */
 export async function convertLeadToSale(
   lead: ChatLeadRecord,
-  products: Array<{ id: number; name: string; price: number; category: string; images: string[] }>,
+  products: LeadCatalogProduct[],
   actor: { uid: string; name: string },
   /** From the settings document, so a converted lead is billed like a checkout. */
-  shippingFee: number,
+  pricing: LeadPricingSettings,
 ): Promise<LeadConversionResult> {
   if (lead.convertedOrderId) {
     throw new LeadConversionError("Энэ хүсэлт аль хэдийн захиалга болсон байна.");
@@ -204,7 +284,12 @@ export async function convertLeadToSale(
     throw new LeadConversionError("Нэр болон утасны дугаар дутуу байна.");
   }
 
-  const { priced, unmatched } = priceLeadItems(lead.items, products);
+  const { priced, unmatched } = priceLeadItems(
+    lead.items,
+    products,
+    pricing.discounts ?? [],
+    pricing.today ?? localDateKey(),
+  );
 
   if (unmatched.length > 0) {
     throw new LeadConversionError(`Каталогоос олдоогүй бараа: ${unmatched.join(", ")}`);
@@ -214,6 +299,18 @@ export async function convertLeadToSale(
   }
 
   const subtotal = priced.reduce((sum, item) => sum + item.lineTotal, 0);
+  const discountTotal = priced.reduce(
+    (sum, item) => sum + ((item.originalUnitPrice ?? item.unitPrice) - item.unitPrice) * item.quantity,
+    0,
+  );
+  const threshold = Number(pricing.freeShippingThreshold ?? 0);
+  const fee = Math.max(0, Math.round(Number(pricing.shippingFee) || 0));
+  const shippingFee = threshold > 0 && subtotal >= threshold ? 0 : fee;
+  const vatMode = normalizeVatMode(pricing.vatMode);
+  const vatAmount = calculateVat(subtotal, vatMode);
+  const grandTotal = subtotal + shippingFee + (vatMode === "added" ? vatAmount : 0);
+
+  const leadRef = doc(leadsRef, lead.id);
 
   const sale = await createSale({
     status: "new",
@@ -242,18 +339,31 @@ export async function convertLeadToSale(
     totals: {
       subtotal,
       shippingFee,
-      grandTotal: subtotal + shippingFee,
-      vatMode: "none",
-      vatAmount: 0,
+      grandTotal,
+      ...(discountTotal > 0 ? { discountTotal } : {}),
+      vatMode,
+      vatAmount,
     },
     createdByUid: actor.uid,
     createdByName: actor.name,
-  });
-
-  await updateDoc(doc(leadsRef, lead.id), {
-    status: "converted",
-    convertedOrderId: sale.id,
-    updatedAt: serverTimestamp(),
+  }, {
+    guard: async (t) => {
+      const snap = await t.get(leadRef);
+      if (!snap.exists()) {
+        throw new LeadConversionError("Хүсэлт олдсонгүй — устгагдсан байж магадгүй.");
+      }
+      const data = snap.data() as Record<string, unknown>;
+      if (data.status === "converted" || (typeof data.convertedOrderId === "string" && data.convertedOrderId)) {
+        throw new LeadConversionError("Энэ хүсэлт аль хэдийн борлуулалт болсон байна.");
+      }
+    },
+    alsoWrite: (t, saleId) => {
+      t.update(leadRef, {
+        status: "converted",
+        convertedOrderId: saleId,
+        updatedAt: serverTimestamp(),
+      });
+    },
   });
 
   return { saleId: sale.id, saleNumber: sale.saleNumber };

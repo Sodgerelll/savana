@@ -32,13 +32,26 @@ import {
 } from "../../lib/chat/leadStore";
 import type { ChatLeadRecord } from "../../lib/chat/types";
 
-/** The settings figure the caller passes in; the module no longer owns it. */
-const SHIPPING_FEE = 8000;
+/** The settings the caller passes in; the module no longer owns them. */
+const PRICING = { shippingFee: 8000 };
 
 const CATALOG = [
   { id: 1, name: "Хужирт саван", price: 25000, category: "soap", images: ["https://i/1.jpg"] },
   { id: 2, name: "Ванны давс", price: 18000, category: "bath", images: [] },
 ];
+
+/** Base price is one size's figure; each size carries its own. */
+const SIZED = {
+  id: 3,
+  name: "Ванны давс",
+  price: 13200,
+  category: "bath",
+  images: [],
+  variants: [
+    { name: "250г", price: 4400 },
+    { name: "1кг", price: 66000 },
+  ],
+};
 
 function lead(overrides: Partial<ChatLeadRecord> = {}): ChatLeadRecord {
   return {
@@ -124,6 +137,57 @@ describe("priceLeadItems", () => {
     expect(unmatched).toEqual(["Хужирт саван"]);
   });
 
+  it("charges a sized product at the chosen size's price, not its base price", () => {
+    const { priced } = priceLeadItems(
+      [{ productId: 3, name: "Ванны давс", variant: "1кг", quantity: 2 }],
+      [SIZED],
+    );
+
+    expect(priced[0]).toMatchObject({ variant: "1кг", unitPrice: 66000, lineTotal: 132000 });
+  });
+
+  it("uses the only size when the lead named none", () => {
+    const { priced } = priceLeadItems(
+      [{ productId: 3, name: "Ванны давс", variant: null, quantity: 1 }],
+      [{ ...SIZED, variants: [{ name: "250г", price: 4400 }] }],
+    );
+
+    expect(priced[0]).toMatchObject({ variant: "250г", unitPrice: 4400 });
+  });
+
+  it("refuses to guess a size when the product comes in several", () => {
+    expect(() =>
+      priceLeadItems([{ productId: 3, name: "Ванны давс", variant: null, quantity: 1 }], [SIZED]),
+    ).toThrow(LeadConversionError);
+  });
+
+  it("refuses a size the catalogue no longer has", () => {
+    expect(() =>
+      priceLeadItems([{ productId: 3, name: "Ванны давс", variant: "5кг", quantity: 1 }], [SIZED]),
+    ).toThrow(/5кг/);
+  });
+
+  it("treats an inactive product as unmatched", () => {
+    const { unmatched } = priceLeadItems(
+      [{ productId: 1, name: "Хужирт саван", variant: null, quantity: 1 }],
+      [{ ...CATALOG[0], status: "inactive" }],
+    );
+
+    expect(unmatched).toEqual(["Хужирт саван"]);
+  });
+
+  it("ignores a discount that has ended", () => {
+    const { priced } = priceLeadItems(
+      [{ productId: 1, name: "Хужирт саван", variant: null, quantity: 1 }],
+      CATALOG,
+      [{ id: 1, productId: 1, type: "amount", value: 5000, startAt: "2026-11-01", endAt: "2026-11-30", status: "active" }],
+      "2026-12-07",
+    );
+
+    expect(priced[0].unitPrice).toBe(25000);
+    expect(priced[0]).not.toHaveProperty("originalUnitPrice");
+  });
+
   it("keeps a null image when the product has no photo", () => {
     const { priced } = priceLeadItems(
       [{ productId: 2, name: "Ванны давс", variant: null, quantity: 1 }],
@@ -138,7 +202,7 @@ describe("convertLeadToSale", () => {
   const actor = { uid: "admin-1", name: "Сод" };
 
   it("creates an unsettled sale so payment is still confirmed by hand", async () => {
-    await convertLeadToSale(lead(), CATALOG, actor, SHIPPING_FEE);
+    await convertLeadToSale(lead(), CATALOG, actor, PRICING);
 
     expect(mocks.createSale.mock.calls[0][0]).toMatchObject({
       status: "new",
@@ -148,13 +212,13 @@ describe("convertLeadToSale", () => {
   });
 
   it("routes an Instagram lead to the instagram sale channel", async () => {
-    await convertLeadToSale(lead({ channel: "instagram" }), CATALOG, actor, SHIPPING_FEE);
+    await convertLeadToSale(lead({ channel: "instagram" }), CATALOG, actor, PRICING);
 
     expect(mocks.createSale.mock.calls[0][0].channel).toBe("instagram");
   });
 
   it("totals the priced lines and adds the shipping fee", async () => {
-    await convertLeadToSale(lead(), CATALOG, actor, SHIPPING_FEE);
+    await convertLeadToSale(lead(), CATALOG, actor, PRICING);
 
     expect(mocks.createSale.mock.calls[0][0].totals).toEqual({
       subtotal: 50000,
@@ -166,7 +230,7 @@ describe("convertLeadToSale", () => {
   });
 
   it("carries the customer's name, phone and note onto the sale", async () => {
-    await convertLeadToSale(lead({ note: "Оройн цагаар залгана уу" }), CATALOG, actor, SHIPPING_FEE);
+    await convertLeadToSale(lead({ note: "Оройн цагаар залгана уу" }), CATALOG, actor, PRICING);
 
     expect(mocks.createSale.mock.calls[0][0].customer).toMatchObject({
       type: "individual",
@@ -183,7 +247,7 @@ describe("convertLeadToSale", () => {
       lead({ address: "СБД, 5-р хороо, 41-р байр 12 тоот" }),
       CATALOG,
       actor,
-      SHIPPING_FEE,
+      PRICING,
     );
 
     expect(mocks.createSale.mock.calls[0][0].address).toMatchObject({
@@ -193,13 +257,13 @@ describe("convertLeadToSale", () => {
 
   it("leaves the address blank when the chat never got one", async () => {
     // Blank is honest; a half-filled address reads as though it were checked.
-    await convertLeadToSale(lead({ address: "   " }), CATALOG, actor, SHIPPING_FEE);
+    await convertLeadToSale(lead({ address: "   " }), CATALOG, actor, PRICING);
 
     expect(mocks.createSale.mock.calls[0][0].address.streetAddress).toBe("");
   });
 
   it("records who converted it", async () => {
-    await convertLeadToSale(lead(), CATALOG, actor, SHIPPING_FEE);
+    await convertLeadToSale(lead(), CATALOG, actor, PRICING);
 
     expect(mocks.createSale.mock.calls[0][0]).toMatchObject({
       createdByUid: "admin-1",
@@ -207,17 +271,101 @@ describe("convertLeadToSale", () => {
     });
   });
 
-  it("marks the lead converted and links the sale", async () => {
-    await convertLeadToSale(lead(), CATALOG, actor, SHIPPING_FEE);
+  it("marks the lead converted and links the sale in the sale's own transaction", async () => {
+    await convertLeadToSale(lead(), CATALOG, actor, PRICING);
 
-    expect(mocks.updateDoc.mock.calls[0][1]).toMatchObject({
+    const hooks = mocks.createSale.mock.calls[0][1];
+    const t = { update: vi.fn() };
+    hooks.alsoWrite(t, "sale-1");
+
+    expect(t.update.mock.calls[0][1]).toMatchObject({
       status: "converted",
       convertedOrderId: "sale-1",
     });
+    // Never as a separate write that could fail after the sale exists.
+    expect(mocks.updateDoc).not.toHaveBeenCalled();
+  });
+
+  it("refuses inside the transaction when another tab already converted the lead", async () => {
+    await convertLeadToSale(lead(), CATALOG, actor, PRICING);
+
+    const hooks = mocks.createSale.mock.calls[0][1];
+    const t = {
+      get: vi.fn().mockResolvedValue({
+        exists: () => true,
+        data: () => ({ status: "converted", convertedOrderId: "sale-0" }),
+      }),
+    };
+
+    await expect(hooks.guard(t)).rejects.toBeInstanceOf(LeadConversionError);
+  });
+
+  it("refuses inside the transaction when the lead was deleted", async () => {
+    await convertLeadToSale(lead(), CATALOG, actor, PRICING);
+
+    const hooks = mocks.createSale.mock.calls[0][1];
+    const t = { get: vi.fn().mockResolvedValue({ exists: () => false, data: () => undefined }) };
+
+    await expect(hooks.guard(t)).rejects.toThrow(/олдсонгүй/);
+  });
+
+  it("lets a fresh lead through the transaction guard", async () => {
+    await convertLeadToSale(lead(), CATALOG, actor, PRICING);
+
+    const hooks = mocks.createSale.mock.calls[0][1];
+    const t = { get: vi.fn().mockResolvedValue({ exists: () => true, data: () => ({ status: "new" }) }) };
+
+    await expect(hooks.guard(t)).resolves.toBeUndefined();
+  });
+
+  it("waives delivery at the shop's free-shipping threshold, as the bot promised", async () => {
+    await convertLeadToSale(lead(), CATALOG, actor, { shippingFee: 8000, freeShippingThreshold: 50000 });
+
+    expect(mocks.createSale.mock.calls[0][0].totals).toMatchObject({
+      subtotal: 50000,
+      shippingFee: 0,
+      grandTotal: 50000,
+    });
+  });
+
+  it("bills НӨАТ on top in the shop's 'added' mode", async () => {
+    await convertLeadToSale(lead(), CATALOG, actor, { shippingFee: 8000, vatMode: "added" });
+
+    expect(mocks.createSale.mock.calls[0][0].totals).toEqual({
+      subtotal: 50000,
+      shippingFee: 8000,
+      grandTotal: 63000,
+      vatMode: "added",
+      vatAmount: 5000,
+    });
+  });
+
+  it("records НӨАТ inside the total in 'included' mode without changing it", async () => {
+    await convertLeadToSale(lead(), CATALOG, actor, { shippingFee: 8000, vatMode: "included" });
+
+    expect(mocks.createSale.mock.calls[0][0].totals).toMatchObject({
+      grandTotal: 58000,
+      vatMode: "included",
+      vatAmount: 4545,
+    });
+  });
+
+  it("applies today's discount and records what it saved", async () => {
+    await convertLeadToSale(lead(), CATALOG, actor, {
+      shippingFee: 8000,
+      today: "2026-12-07",
+      discounts: [
+        { id: 1, productId: 1, type: "percent", value: 20, startAt: "2026-12-01", endAt: "2026-12-31", status: "active" },
+      ],
+    });
+
+    const input = mocks.createSale.mock.calls[0][0];
+    expect(input.items[0]).toMatchObject({ unitPrice: 20000, originalUnitPrice: 25000, lineTotal: 40000 });
+    expect(input.totals).toMatchObject({ subtotal: 40000, discountTotal: 10000, grandTotal: 48000 });
   });
 
   it("returns the new sale id and number", async () => {
-    await expect(convertLeadToSale(lead(), CATALOG, actor, SHIPPING_FEE)).resolves.toEqual({
+    await expect(convertLeadToSale(lead(), CATALOG, actor, PRICING)).resolves.toEqual({
       saleId: "sale-1",
       saleNumber: "SL-2026-00001",
     });
@@ -225,21 +373,21 @@ describe("convertLeadToSale", () => {
 
   it("refuses to convert the same lead twice", async () => {
     await expect(
-      convertLeadToSale(lead({ convertedOrderId: "sale-9" }), CATALOG, actor, SHIPPING_FEE),
+      convertLeadToSale(lead({ convertedOrderId: "sale-9" }), CATALOG, actor, PRICING),
     ).rejects.toBeInstanceOf(LeadConversionError);
 
     expect(mocks.createSale).not.toHaveBeenCalled();
   });
 
   it("refuses to convert without a customer name", async () => {
-    await expect(convertLeadToSale(lead({ customerName: "  " }), CATALOG, actor, SHIPPING_FEE)).rejects.toThrow(
+    await expect(convertLeadToSale(lead({ customerName: "  " }), CATALOG, actor, PRICING)).rejects.toThrow(
       /дутуу/,
     );
     expect(mocks.createSale).not.toHaveBeenCalled();
   });
 
   it("refuses to convert without a phone number", async () => {
-    await expect(convertLeadToSale(lead({ customerPhone: "" }), CATALOG, actor, SHIPPING_FEE)).rejects.toThrow(
+    await expect(convertLeadToSale(lead({ customerPhone: "" }), CATALOG, actor, PRICING)).rejects.toThrow(
       /дутуу/,
     );
   });
@@ -249,12 +397,12 @@ describe("convertLeadToSale", () => {
       items: [{ productId: 99, name: "Хуучин саван", variant: null, quantity: 1 }],
     });
 
-    await expect(convertLeadToSale(stale, CATALOG, actor, SHIPPING_FEE)).rejects.toThrow(/Хуучин саван/);
+    await expect(convertLeadToSale(stale, CATALOG, actor, PRICING)).rejects.toThrow(/Хуучин саван/);
     expect(mocks.createSale).not.toHaveBeenCalled();
   });
 
   it("refuses a lead with no items", async () => {
-    await expect(convertLeadToSale(lead({ items: [] }), CATALOG, actor, SHIPPING_FEE)).rejects.toThrow(
+    await expect(convertLeadToSale(lead({ items: [] }), CATALOG, actor, PRICING)).rejects.toThrow(
       /бүтээгдэхүүн байхгүй/,
     );
   });
@@ -262,7 +410,7 @@ describe("convertLeadToSale", () => {
   it("does not mark the lead converted when the sale fails", async () => {
     mocks.createSale.mockRejectedValue(new Error("firestore offline"));
 
-    await expect(convertLeadToSale(lead(), CATALOG, actor, SHIPPING_FEE)).rejects.toThrow();
+    await expect(convertLeadToSale(lead(), CATALOG, actor, PRICING)).rejects.toThrow();
     expect(mocks.updateDoc).not.toHaveBeenCalled();
   });
 });
