@@ -816,3 +816,153 @@
   flex-shrink: 0;
   opacity: 0.6;
 }
+
+/* Чатын хүсэлт: a row opens the conversation behind it. */
+.chat-lead-row {
+  cursor: pointer;
+}
+
+.chat-lead-row:hover td,
+.chat-lead-row:focus-visible td {
+  background: rgba(212, 201, 176, 0.14);
+}
+
+.chat-lead-row:focus-visible {
+  outline: 2px solid rgba(90, 81, 3, 0.45);
+  outline-offset: -2px;
+}
+
+.chat-lead-detail {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 0.6rem 1rem;
+  margin: 0 0 1rem;
+}
+
+.chat-lead-detail dt {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.75rem;
+  opacity: 0.65;
+}
+
+.chat-lead-detail dd {
+  margin: 0.15rem 0 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.chat-panel-scroll.chat-lead-messages {
+  max-height: min(60vh, 34rem);
+  padding: 0.75rem 0.25rem;
+  border-top: 1px solid rgba(0, 0, 0, 0.08);
+}
+
+/* A chat request's items, each with its catalogue photo. */
+.chat-lead-items {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chat-lead-items li {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.chat-lead-item-thumb {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 8px;
+  background: rgba(212, 201, 176, 0.35);
+  color: rgb(90, 81, 3);
+  font-weight: 600;
+}
+
+.chat-lead-items-sm .chat-lead-item-thumb {
+  width: 2.25rem;
+  height: 2.25rem;
+  font-size: 0.8rem;
+}
+
+.chat-lead-items-md .chat-lead-item-thumb {
+  width: 3.25rem;
+  height: 3.25rem;
+  font-size: 1rem;
+}
+
+.chat-lead-item-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.chat-lead-item-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.chat-lead-item-name {
+  overflow-wrap: anywhere;
+}
+
+.chat-lead-item-text small {
+  opacity: 0.65;
+}
+
+.chat-lead-detail-items {
+  margin: 0 0 1rem;
+}
+
+.chat-lead-detail-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-bottom: 0.45rem;
+  font-size: 0.75rem;
+  opacity: 0.65;
+}
+
+.chat-lead-items-md {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: 0.6rem 1rem;
+}
+
+/* The outcome of "Борлуулалт болгох", on the row it happened to. */
+.chat-lead-feedback {
+  display: block;
+  max-width: 18rem;
+  margin-top: 0.4rem;
+  padding: 0.35rem 0.5rem;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  white-space: normal;
+}
+
+.chat-lead-feedback-error {
+  background: rgba(215, 44, 13, 0.08);
+  color: var(--color-sale, #d72c0d);
+}
+
+.chat-lead-feedback-ok {
+  background: rgba(90, 81, 3, 0.08);
+  color: rgb(90, 81, 3);
+}
+
+.chat-lead-row .btn:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}

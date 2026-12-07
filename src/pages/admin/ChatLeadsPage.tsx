@@ -6,19 +6,15 @@ import {
   Globe,
   Instagram,
   ShoppingBag,
-  Trash2,
-  XCircle,
 } from "lucide-react";
 import { fetchConversationNames } from "../../lib/chat/conversationStore";
 import { downloadCsv } from "../../lib/chat/exportCsv";
-import {
-  convertLeadToSale,
-  LeadConversionError,
-  setChatLeadStatus,
-  deleteChatLead,
-} from "../../lib/chat/leadStore";
-import type { ChatChannel, ChatConversationRecord, ChatLeadRecord, ChatLeadStatus } from "../../lib/chat/types";
+import { convertLeadToSale, LeadConversionError } from "../../lib/chat/leadStore";
+import type { ChatChannel, ChatConversationRecord, ChatLeadRecord } from "../../lib/chat/types";
+import type { Product } from "../../data/products";
 import type { AdminCtx } from "./adminShellTypes";
+import { LeadConversationModal } from "./LeadConversationModal";
+import { LeadItemList } from "./LeadItemList";
 import "./ChatAdmin.css";
 
 const COPY = {
@@ -42,13 +38,14 @@ const COPY = {
     actions: "Үйлдэл",
     convert: "Борлуулалт болгох",
     converting: "Үүсгэж байна…",
-    dismiss: "Хаах",
-    remove: "Устгах",
-    confirmDelete: "Энэ хүсэлтийг устгах уу?",
     missingContact: "Нэр/утас дутуу",
     missingAddress: "Хаяг дутуу",
+    openChat: "Чатын дэлгэрэнгүйг харах",
     exportCsv: "Excel татах",
-    converted: (n: string) => `${n} дугаартай борлуулалт үүслээ.`,
+    converted: (n: string) => `${n} дугаартай борлуулалт үүслээ. Төлбөрийг Борлуулалт хэсгээс баталгаажуулна уу.`,
+    cannotConvert: (missing: string) =>
+      `Борлуулалт болгох боломжгүй: ${missing} дутуу байна. Мөр дээр дарж чатаас шалгана уу.`,
+    missingParts: { name: "нэр", phone: "утасны дугаар", items: "бараа" },
     total: "Нийт хүсэлт",
     pending: "Хүлээгдэж буй",
     convertedCount: "Борлуулалт болсон",
@@ -85,13 +82,14 @@ const COPY = {
     actions: "Actions",
     convert: "Convert to sale",
     converting: "Creating…",
-    dismiss: "Dismiss",
-    remove: "Delete",
-    confirmDelete: "Delete this request?",
     missingContact: "Name/phone missing",
     missingAddress: "Address missing",
+    openChat: "View chat details",
     exportCsv: "Export",
-    converted: (n: string) => `Sale ${n} created.`,
+    converted: (n: string) => `Sale ${n} created. Confirm its payment under Sales.`,
+    cannotConvert: (missing: string) =>
+      `Cannot convert: ${missing} missing. Click the row to check the chat.`,
+    missingParts: { name: "name", phone: "phone number", items: "items" },
     total: "Requests",
     pending: "Pending",
     convertedCount: "Converted",
@@ -117,22 +115,23 @@ const CHANNEL_ICONS: Record<ChatChannel, React.ReactNode> = {
   admin_test: <Globe size={13} />,
 };
 
-function formatDate(iso: string | null, language: "MN" | "EN"): string {
+/** `YYYY-MM-DD HH:mm`, local time — the same in both languages and sortable as text. */
+function formatDate(iso: string | null): string {
   if (!iso) return "—";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "—";
-  return date.toLocaleString(language === "MN" ? "mn-MN" : "en-GB", {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return (
+    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ` +
+    `${pad(date.getHours())}:${pad(date.getMinutes())}`
+  );
 }
 
 export default function ChatLeadsPage({ ctx }: { ctx: AdminCtx }) {
-  const { language, chatLeads, chatLeadsError, chatConversations, products, user, profile, settings } = ctx;
+  const { language, chatLeads, chatLeadsError, chatConversations, products, discounts, user, profile, settings } = ctx;
   const copy = COPY[(language as "MN" | "EN") ?? "MN"] ?? COPY.MN;
   const leads = useMemo(() => (chatLeads ?? []) as ChatLeadRecord[], [chatLeads]);
+  const catalog = useMemo(() => (products ?? []) as Product[], [products]);
 
   // The Messenger / Instagram name lives on the thread, not the lead: a lead
   // only has the name the customer typed into the order, often nothing at all.
@@ -176,12 +175,19 @@ export default function ChatLeadsPage({ ctx }: { ctx: AdminCtx }) {
 
   const [newOnly, setNewOnly] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  /** What the last click on a row's button came to, shown on that row. */
+  const [feedback, setFeedback] = useState<Record<string, { tone: "ok" | "error"; text: string }>>({});
+  /**
+   * Leads converted on this screen. They stay listed under "new only" until the page is
+   * left, so the row and its confirmation do not vanish the instant the button works.
+   */
+  const [justConverted, setJustConverted] = useState<ReadonlySet<string>>(() => new Set());
+  const [openLeadId, setOpenLeadId] = useState<string | null>(null);
+  const openLead = openLeadId ? leads.find((lead) => lead.id === openLeadId) ?? null : null;
 
   const visible = useMemo(
-    () => (newOnly ? leads.filter((lead) => lead.status === "new") : leads),
-    [leads, newOnly],
+    () => (newOnly ? leads.filter((lead) => lead.status === "new" || justConverted.has(lead.id)) : leads),
+    [leads, newOnly, justConverted],
   );
 
   const counts = useMemo(
@@ -209,7 +215,7 @@ export default function ChatLeadsPage({ ctx }: { ctx: AdminCtx }) {
         copy.note,
       ],
       visible.map((lead) => [
-        formatDate(lead.createdAt, language as "MN" | "EN"),
+        formatDate(lead.createdAt),
         chatNameFor(lead),
         lead.customerName,
         lead.customerPhone,
@@ -222,52 +228,54 @@ export default function ChatLeadsPage({ ctx }: { ctx: AdminCtx }) {
     );
   }
 
+  /** What still stops a lead from becoming a sale, in words; empty when nothing does. */
+  function missingFor(lead: ChatLeadRecord): string {
+    const parts: string[] = [];
+    if (!withChatName(lead).customerName.trim()) parts.push(copy.missingParts.name);
+    if (!lead.customerPhone.trim()) parts.push(copy.missingParts.phone);
+    if (lead.items.length === 0) parts.push(copy.missingParts.items);
+    return parts.join(", ");
+  }
+
   async function convert(lead: ChatLeadRecord) {
+    const missing = missingFor(lead);
+    if (missing) {
+      setFeedback((current) => ({ ...current, [lead.id]: { tone: "error", text: copy.cannotConvert(missing) } }));
+      return;
+    }
+
     setBusyId(lead.id);
-    setError("");
-    setNotice("");
+    setFeedback((current) => {
+      const next = { ...current };
+      delete next[lead.id];
+      return next;
+    });
     try {
       const result = await convertLeadToSale(
         withChatName(lead),
-        products ?? [],
+        catalog,
         {
           uid: user?.uid ?? "",
           name: profile?.displayName ?? profile?.email ?? "Админ",
         },
-        settings.shippingFee,
+        {
+          shippingFee: settings.shippingFee,
+          freeShippingThreshold: settings.freeShippingThreshold,
+          vatMode: settings.vatMode,
+          discounts: discounts ?? [],
+        },
       );
-      setNotice(copy.converted(result.saleNumber));
+      setJustConverted((current) => new Set(current).add(lead.id));
+      setFeedback((current) => ({ ...current, [lead.id]: { tone: "ok", text: copy.converted(result.saleNumber) } }));
     } catch (caught) {
-      setError(
-        caught instanceof LeadConversionError
-          ? caught.message
-          : caught instanceof Error
-            ? caught.message
-            : String(caught),
-      );
+      const text =
+        caught instanceof LeadConversionError || caught instanceof Error ? caught.message : String(caught);
+      setFeedback((current) => ({ ...current, [lead.id]: { tone: "error", text } }));
     } finally {
       setBusyId(null);
     }
   }
 
-  async function changeStatus(lead: ChatLeadRecord, status: ChatLeadStatus) {
-    setBusyId(lead.id);
-    try {
-      await setChatLeadStatus(lead.id, status);
-    } finally {
-      setBusyId(null);
-    }
-  }
-
-  async function remove(lead: ChatLeadRecord) {
-    if (!window.confirm(copy.confirmDelete)) return;
-    setBusyId(lead.id);
-    try {
-      await deleteChatLead(lead.id);
-    } finally {
-      setBusyId(null);
-    }
-  }
 
   return (
     <>
@@ -293,8 +301,6 @@ export default function ChatLeadsPage({ ctx }: { ctx: AdminCtx }) {
       </div>
 
       {chatLeadsError && <div className="admin-sync-error">{chatLeadsError}</div>}
-      {error && <div className="admin-sync-error">{error}</div>}
-      {notice && <div className="admin-sync-error">{notice}</div>}
 
       <div className="admin-summary-grid">
         <div className="admin-summary-card admin-summary-card-compact">
@@ -341,15 +347,30 @@ export default function ChatLeadsPage({ ctx }: { ctx: AdminCtx }) {
                 visible.map((lead) => {
                   const chatName = chatNameFor(lead);
                   const orderName = lead.customerName.trim();
-                  const contactReady =
-                    withChatName(lead).customerName.trim().length > 0 && lead.customerPhone.trim().length > 0;
                   const busy = busyId === lead.id;
 
                   return (
-                    <tr key={lead.id}>
+                    <tr
+                      key={lead.id}
+                      className="chat-lead-row"
+                      tabIndex={0}
+                      title={copy.openChat}
+                      onClick={(event) => {
+                        // The action buttons have their own jobs.
+                        if ((event.target as HTMLElement).closest("button, a, input")) return;
+                        setOpenLeadId(lead.id);
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.target !== event.currentTarget) return;
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          setOpenLeadId(lead.id);
+                        }
+                      }}
+                    >
                       <td>
                         <div className="admin-table-primary">
-                          <strong>{formatDate(lead.createdAt, language as "MN" | "EN")}</strong>
+                          <strong>{formatDate(lead.createdAt)}</strong>
                           <small>{copy.typeLabels[lead.type]}</small>
                         </div>
                       </td>
@@ -387,11 +408,11 @@ export default function ChatLeadsPage({ ctx }: { ctx: AdminCtx }) {
                       </td>
                       <td>
                         <div className="admin-table-primary admin-table-cell-wrap">
-                          {lead.items.length === 0
-                            ? "—"
-                            : lead.items
-                                .map((item) => `${item.name} × ${item.quantity}`)
-                                .join(", ")}
+                          {lead.items.length === 0 ? (
+                            "—"
+                          ) : (
+                            <LeadItemList items={lead.items} products={catalog} />
+                          )}
                           {lead.note && <small>{lead.note}</small>}
                         </div>
                       </td>
@@ -412,43 +433,31 @@ export default function ChatLeadsPage({ ctx }: { ctx: AdminCtx }) {
                       <td>
                         <div className="admin-table-actions">
                           {lead.status === "new" && (
-                            <>
-                              <button
-                                type="button"
-                                className="btn btn-primary"
-                                onClick={() => void convert(lead)}
-                                disabled={busy || !contactReady || lead.items.length === 0}
-                                title={contactReady ? copy.convert : copy.missingContact}
-                              >
-                                <ShoppingBag size={15} />
-                                {busy ? copy.converting : copy.convert}
-                              </button>
-                              <button
-                                type="button"
-                                className="admin-icon-btn admin-icon-btn-neutral"
-                                onClick={() => void changeStatus(lead, "dismissed")}
-                                disabled={busy}
-                                aria-label={copy.dismiss}
-                              >
-                                <XCircle size={15} />
-                              </button>
-                            </>
+                            <button
+                              type="button"
+                              className="btn btn-primary"
+                              onClick={() => void convert(lead)}
+                              disabled={busy}
+                              aria-busy={busy}
+                            >
+                              <ShoppingBag size={15} />
+                              {busy ? copy.converting : copy.convert}
+                            </button>
                           )}
                           {lead.status === "converted" && (
                             <span className="chat-lead-done">
                               <CheckCircle2 size={15} />
                             </span>
                           )}
-                          <button
-                            type="button"
-                            className="admin-icon-btn"
-                            onClick={() => void remove(lead)}
-                            disabled={busy}
-                            aria-label={copy.remove}
-                          >
-                            <Trash2 size={16} />
-                          </button>
                         </div>
+                        {feedback[lead.id] && (
+                          <small
+                            className={`chat-lead-feedback chat-lead-feedback-${feedback[lead.id].tone}`}
+                            role={feedback[lead.id].tone === "error" ? "alert" : "status"}
+                          >
+                            {feedback[lead.id].text}
+                          </small>
+                        )}
                       </td>
                     </tr>
                   );
@@ -458,6 +467,17 @@ export default function ChatLeadsPage({ ctx }: { ctx: AdminCtx }) {
           </table>
         </div>
       </div>
+
+      {openLead && (
+        <LeadConversationModal
+          key={openLead.id}
+          lead={openLead}
+          chatName={chatNameFor(openLead)}
+          products={catalog}
+          language={(language as "MN" | "EN") === "EN" ? "EN" : "MN"}
+          onClose={() => setOpenLeadId(null)}
+        />
+      )}
     </>
   );
 }
