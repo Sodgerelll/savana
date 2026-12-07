@@ -272,6 +272,12 @@ export interface ToolContext {
    * another's orders by typing their number.
    */
   ownOrders?: () => Promise<Array<{ orderNumber: string; status: string; grandTotal: number }>>;
+  /**
+   * The phone numbers the customer has written in this conversation (or that
+   * are already on it). An order is only placed against one of these, so the
+   * model can never supply a number the customer did not give.
+   */
+  knownPhones?: () => Promise<string[]>;
 }
 
 export interface PlacedOrder {
@@ -303,7 +309,11 @@ const MAX_ORDER_LINES = 6;
 /** Asked once per turn, however many products the customer just named. */
 export const ORDER_DETAILS_ASK =
   'Захиалгыг баталгаажуулахын тулд дараах гурвыг бичиж өгнө үү 📝\n' +
-  '• Нэр\n• Утасны дугаар\n• Хүргэлтийн хаяг (дүүрэг, хороо, байр/тоот)';
+  '• Нэр\n• Утасны дугаар (заавал)\n• Хүргэлтийн хаяг (дүүрэг, хороо, байр/тоот)';
+
+/** Asked when an order is about to be placed without a phone the customer gave. */
+export const PHONE_REQUIRED_ASK =
+  'Захиалга баталгаажуулахын тулд холбогдох утасны дугаараа (8 оронтой) бичиж өгнө үү 📱';
 
 export class NothingToOrderError extends Error {}
 
@@ -628,6 +638,14 @@ export async function runTool(
       if (!PHONE_PATTERN.test(phone)) {
         // Said plainly, because the model will otherwise invent a reason.
         return { text: 'Утасны дугаар 8 оронтой байх ёстой. Дахин бичиж өгнө үү 📱' };
+      }
+      if (context.knownPhones) {
+        const known = await context.knownPhones();
+        if (!known.includes(phone)) {
+          // The model passed a number the customer never wrote. No order is
+          // placed without a phone the customer gave themselves.
+          return { text: PHONE_REQUIRED_ASK };
+        }
       }
 
       try {

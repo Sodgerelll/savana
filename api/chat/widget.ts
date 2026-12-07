@@ -36,7 +36,16 @@ import {
 } from './_lib/gemini.js';
 import { forgetPromptCache, getOrCreatePromptCache } from './_lib/promptCache.js';
 import { checkRateLimit } from './_lib/guards.js';
-import { createChatLead, extractName, extractPhone, findOpenLead, updateChatLead } from './_lib/leads.js';
+import {
+  extractName,
+  extractPhone,
+  findOpenLead,
+  knownCustomerPhones,
+  openLeadFromPendingBasket,
+  readBasket,
+  recordOrderBasket,
+  updateChatLead,
+} from './_lib/leads.js';
 import { canAnswerOnChannel, loadChatSettings } from './_lib/settings.js';
 import { CHAT_TOOLS, ORDER_DETAILS_ASK, runTool, type ToolContext } from './_lib/tools.js';
 import { ordersForConversation, placeChatOrder } from './_lib/chatOrder.js';
@@ -239,7 +248,7 @@ export default async function handler(req: any, res: any): Promise<void> {
     // phone number out of it or out of the shopper's account.
     await Promise.all([
       appendMessage(db, conversation.id, { role: 'user', content: message }),
-      captureContactDetails(db, conversation.id, message),
+      captureContactDetails(db, conversation, message),
       userId && !conversation.customerName
         ? fillContactFromAccount(db, conversation.id, userId)
         : Promise.resolve(),
@@ -280,17 +289,9 @@ export default async function handler(req: any, res: any): Promise<void> {
       },
       // Read fresh each turn rather than carried in the conversation: the
       // customer may have added something from a carousel button since.
-      basket: async () => {
-        const open = await findOpenLead(db, conversation.id);
-        const items = Array.isArray(open?.data.items) ? (open.data.items as any[]) : [];
-        return items.map((item) => ({
-          productId: typeof item?.productId === 'number' ? item.productId : null,
-          name: String(item?.name ?? ''),
-          variant: typeof item?.variant === 'string' ? item.variant : null,
-          quantity: Math.max(1, Math.floor(Number(item?.quantity) || 1)),
-        }));
-      },
+      basket: () => readBasket(db, conversation.id),
       ownOrders: () => ordersForConversation(db, conversation.id),
+      knownPhones: () => knownCustomerPhones(db, conversation.id),
     };
 
     const history = await readRecentMessages(db, conversation.id);
@@ -336,9 +337,8 @@ export default async function handler(req: any, res: any): Promise<void> {
 
       // See webhook.ts: where the conversation already says which step is next,
       // the caller decides and the model only reads out the details.
-      const pending = await findOpenLead(db, conversation.id);
+      const pendingItems = (await readBasket(db, conversation.id)).length;
       timing.mark('pending');
-      const pendingItems = Array.isArray(pending?.data.items) ? pending.data.items.length : 0;
       const forceTool = pendingItems > 0 && extractPhone(message) ? 'confirm_order' : undefined;
 
       const result = await callGeminiAgent({
@@ -379,7 +379,7 @@ export default async function handler(req: any, res: any): Promise<void> {
           });
         }
         if (outcome.leads && outcome.leads.length > 0) {
-          await recordOrderLead(db, conversation.id, outcome.leads);
+          await recordOrderLead(db, conversation, outcome.leads);
         }
         // The widget draws its own button rather than sending a Messenger
         // template, so the link is returned as data like the cards are.
@@ -538,9 +538,23 @@ async function fillContactFromAccount(db: any, conversationId: string, uid: stri
   }
 }
 
-async function captureContactDetails(db: any, conversationId: string, text: string): Promise<void> {
+async function captureContactDetails(
+  db: any,
+  conversation: { id: string; customerName: string | null },
+  text: string,
+): Promise<void> {
+  const conversationId = conversation.id;
   const open = await findOpenLead(db, conversationId);
   if (!open) {
+    // No request yet. If a basket is waiting and this message gives the phone,
+    // this is where the request comes into being.
+    const leadId = await openLeadFromPendingBasket(db, { ...conversation, channel: 'widget' }, text);
+    if (leadId) {
+      await fillConversationContact(db, conversationId, {
+        customerName: extractName(text),
+        customerPhone: extractPhone(text),
+      });
+    }
     return;
   }
 
@@ -567,9 +581,13 @@ async function captureContactDetails(db: any, conversationId: string, text: stri
   }
 }
 
+/**
+ * Records the customer's basket. The request (lead) itself is raised only once
+ * they have given a phone number — see recordOrderBasket.
+ */
 async function recordOrderLead(
   db: any,
-  conversationId: string,
+  conversation: { id: string; customerName: string | null },
   leads: Array<{
     productName: string;
     productId: number | null;
@@ -577,34 +595,16 @@ async function recordOrderLead(
     quantity: number;
   }>,
 ): Promise<void> {
-  const items = leads.map((lead) => ({
-    productId: lead.productId,
-    name: lead.productName,
-    variant: lead.variant,
-    quantity: lead.quantity,
-  }));
-  const open = await findOpenLead(db, conversationId);
-
-  if (open) {
-    // Replaced, not appended. What arrives here is the whole basket as the
-    // customer was just shown it — already merged with what was set aside
-    // earlier — so appending would put every existing line in a second time.
-    await updateChatLead(db, open.id, { items });
-    return;
-  }
-
-  await createChatLead(db, {
-    type: 'order',
-    conversationId,
-    channel: 'widget',
-    customerName: '',
-    customerPhone: '',
-    // Filled in as the customer supplies them; a lead raised the moment they
-    // pick a product has neither yet.
-    address: '',
-    note: '',
-    items,
-  });
+  await recordOrderBasket(
+    db,
+    { ...conversation, channel: 'widget' },
+    leads.map((lead) => ({
+      productId: lead.productId,
+      name: lead.productName,
+      variant: lead.variant,
+      quantity: lead.quantity,
+    })),
+  );
 }
 
 async function lookupOrder(

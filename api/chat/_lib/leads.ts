@@ -1,4 +1,5 @@
 import { logError } from '../../_lib/errorLog.js';
+import { CONVERSATIONS_COLLECTION, readRecentMessages } from './conversation.js';
 // Capturing chat requests as leads, and the phone/name parsing that fills them.
 //
 // A lead is deliberately NOT an order: the bot never creates one in `orders`.
@@ -55,6 +56,65 @@ export function extractPhone(text: string): string | null {
 
   const matches = normalized.match(/(?<!\d)[6789]\d{7}(?!\d)/g);
   return matches && matches.length > 0 ? matches[0] : null;
+}
+
+/**
+ * Every Mongolian mobile number in a message, normalised to its eight digits —
+ * not just the first, so "99119911, эсвэл 88118811" yields both.
+ */
+export function extractPhones(text: string): string[] {
+  if (!text) {
+    return [];
+  }
+
+  const normalized = String(text).replace(/[\s\-()]/g, '');
+  const found = new Set<string>();
+
+  for (const match of normalized.matchAll(/(?:\+?976)([6789]\d{7})(?!\d)/g)) {
+    found.add(match[1]);
+  }
+  for (const match of normalized.matchAll(/(?<!\d)([6789]\d{7})(?!\d)/g)) {
+    found.add(match[1]);
+  }
+
+  return [...found];
+}
+
+/** How far back the customer's own messages are searched for a phone number. */
+const PHONE_LOOKBACK_MESSAGES = 60;
+
+/**
+ * The phone numbers this customer has actually given: written in their own
+ * messages, already captured on the thread's open order lead, or on the thread
+ * itself (where a signed-in shopper's account number is put).
+ *
+ * confirm_order checks the number the model hands it against this list. The
+ * model fills that argument itself, and a model can carry a number over from
+ * an example, from another product's page or from nowhere at all — an order
+ * whose phone the customer never gave is one nobody can reach.
+ */
+export async function knownCustomerPhones(db: any, conversationId: string): Promise<string[]> {
+  const [messages, lead, conversation] = await Promise.all([
+    readRecentMessages(db, conversationId, PHONE_LOOKBACK_MESSAGES).catch(() => []),
+    findOpenLead(db, conversationId),
+    db
+      .collection(CONVERSATIONS_COLLECTION)
+      .doc(conversationId)
+      .get()
+      .catch(() => null),
+  ]);
+
+  const phones = new Set<string>();
+  for (const message of messages) {
+    if (message.role === 'user') {
+      extractPhones(message.content).forEach((phone) => phones.add(phone));
+    }
+  }
+  extractPhones(String(lead?.data.customerPhone ?? '')).forEach((phone) => phones.add(phone));
+  const threadPhone = conversation?.exists ? conversation.data()?.customerPhone : null;
+  extractPhones(String(threadPhone ?? '')).forEach((phone) => phones.add(phone));
+
+  return [...phones];
 }
 
 /**
@@ -163,4 +223,166 @@ export async function updateChatLead(
     .collection(LEADS_COLLECTION)
     .doc(leadId)
     .set({ ...patch, updatedAt: new Date() }, { merge: true });
+}
+
+// ─── The basket before there is a lead ──────────────────────────────────────
+//
+// A chat request (lead) is raised only once the customer has given a phone
+// number: a request nobody can ring back is not one an admin can act on. Until
+// then, what the customer has picked out waits on the conversation itself.
+
+/** Conversation field holding the basket while no phone has been given. */
+export const PENDING_BASKET_FIELD = 'pendingBasket';
+/** When that basket last changed — what the follow-up nudge times itself from. */
+export const PENDING_BASKET_AT_FIELD = 'pendingBasketAt';
+/** Set once the waiting basket has been nudged about, so it is nudged once. */
+export const PENDING_BASKET_FOLLOW_UP_FIELD = 'pendingBasketFollowUpSentAt';
+
+function normaliseItems(value: unknown): ChatLeadItemInput[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value
+    .map((item: any) => ({
+      productId: typeof item?.productId === 'number' ? item.productId : null,
+      name: String(item?.name ?? ''),
+      variant: typeof item?.variant === 'string' ? item.variant : null,
+      quantity: Math.max(1, Math.floor(Number(item?.quantity) || 1)),
+    }))
+    .filter((item) => item.name.trim().length > 0 || item.productId !== null);
+}
+
+async function readPendingBasket(db: any, conversationId: string): Promise<ChatLeadItemInput[]> {
+  const snapshot = await db.collection(CONVERSATIONS_COLLECTION).doc(conversationId).get();
+  return snapshot?.exists ? normaliseItems(snapshot.data()?.[PENDING_BASKET_FIELD]) : [];
+}
+
+async function writePendingBasket(
+  db: any,
+  conversationId: string,
+  items: ChatLeadItemInput[] | null,
+): Promise<void> {
+  const patch: Record<string, unknown> =
+    items && items.length > 0
+      ? { [PENDING_BASKET_FIELD]: items, [PENDING_BASKET_AT_FIELD]: new Date() }
+      : // Emptied: the next basket on this thread starts over, nudge included.
+        {
+          [PENDING_BASKET_FIELD]: null,
+          [PENDING_BASKET_AT_FIELD]: null,
+          [PENDING_BASKET_FOLLOW_UP_FIELD]: null,
+        };
+  await db.collection(CONVERSATIONS_COLLECTION).doc(conversationId).set(patch, { merge: true });
+}
+
+/** Empties the waiting basket once a lead (or an order) has taken it over. */
+export async function clearPendingBasket(db: any, conversationId: string): Promise<void> {
+  await writePendingBasket(db, conversationId, null);
+}
+
+/** What the customer has put aside: the open lead's lines, or the basket still waiting for a phone. */
+export async function readBasket(db: any, conversationId: string): Promise<ChatLeadItemInput[]> {
+  const open = await findOpenLead(db, conversationId);
+  if (open) {
+    return normaliseItems(open.data.items);
+  }
+  return readPendingBasket(db, conversationId);
+}
+
+/** The phone a new lead opens with: the newest one the customer wrote, else the thread's. */
+async function phoneForNewLead(db: any, conversationId: string): Promise<string | null> {
+  const messages = await readRecentMessages(db, conversationId, PHONE_LOOKBACK_MESSAGES).catch(() => []);
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role !== 'user') continue;
+    const phone = extractPhone(messages[i].content);
+    if (phone) return phone;
+  }
+
+  const snapshot = await db
+    .collection(CONVERSATIONS_COLLECTION)
+    .doc(conversationId)
+    .get()
+    .catch(() => null);
+  return snapshot?.exists ? extractPhone(String(snapshot.data()?.customerPhone ?? '')) : null;
+}
+
+export interface LeadConversation {
+  id: string;
+  channel: string;
+  customerName?: string | null;
+}
+
+/**
+ * Records the basket start_order just showed the customer.
+ *
+ * With an open lead the lead takes it. Without one, a lead is raised only if
+ * the customer has already given a phone in this conversation; otherwise the
+ * basket waits on the thread until they do (openLeadFromPendingBasket).
+ */
+export async function recordOrderBasket(
+  db: any,
+  conversation: LeadConversation,
+  items: ChatLeadItemInput[],
+): Promise<void> {
+  const open = await findOpenLead(db, conversation.id);
+  if (open) {
+    // Replaced, not appended. What arrives here is the whole basket as the
+    // customer was just shown it — already merged with what was set aside
+    // earlier — so appending would put every existing line in a second time.
+    await updateChatLead(db, open.id, { items });
+    return;
+  }
+
+  const phone = await phoneForNewLead(db, conversation.id);
+  if (!phone) {
+    await writePendingBasket(db, conversation.id, items);
+    return;
+  }
+
+  await createChatLead(db, {
+    type: 'order',
+    conversationId: conversation.id,
+    channel: conversation.channel,
+    // The profile name, when the channel gives one; the customer may still
+    // supply their own, which captureContactDetails will not overwrite.
+    customerName: conversation.customerName ?? '',
+    customerPhone: phone,
+    address: '',
+    note: '',
+    items,
+  });
+  await clearPendingBasket(db, conversation.id);
+}
+
+/**
+ * The moment a waiting basket becomes a chat request: the customer's message
+ * carries a phone number. Returns the new lead's id, or null when there was
+ * no basket waiting or no number in the message.
+ */
+export async function openLeadFromPendingBasket(
+  db: any,
+  conversation: LeadConversation,
+  text: string,
+): Promise<string | null> {
+  const phone = extractPhone(text);
+  if (!phone) {
+    return null;
+  }
+
+  const items = await readPendingBasket(db, conversation.id);
+  if (items.length === 0) {
+    return null;
+  }
+
+  const leadId = await createChatLead(db, {
+    type: 'order',
+    conversationId: conversation.id,
+    channel: conversation.channel,
+    customerName: extractName(text) ?? conversation.customerName ?? '',
+    customerPhone: phone,
+    address: '',
+    note: '',
+    items,
+  });
+  await clearPendingBasket(db, conversation.id);
+  return leadId;
 }

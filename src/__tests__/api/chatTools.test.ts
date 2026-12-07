@@ -8,6 +8,7 @@ import {
   NotEnoughStockError,
   NothingToOrderError,
   ORDER_DETAILS_ASK,
+  PHONE_REQUIRED_ASK,
   SoldOutError,
   runTool,
   TOOL_NAMES,
@@ -283,6 +284,46 @@ describe("confirm_order", () => {
 
     expect(placeOrder).not.toHaveBeenCalled();
     expect(result.text).toContain("8 оронтой");
+  });
+
+  it("will not order on a phone the customer never wrote", async () => {
+    // The model fills the phone argument itself; a number it carried over from
+    // an example or made up is an order nobody can reach.
+    const placeOrder = vi.fn(async () => placedOrder());
+
+    const result = await runTool(
+      TOOL_NAMES.CONFIRM_ORDER,
+      details,
+      context({ placeOrder, knownPhones: async () => ["88118811"] }),
+    );
+
+    expect(placeOrder).not.toHaveBeenCalled();
+    expect(result.text).toBe(PHONE_REQUIRED_ASK);
+  });
+
+  it("will not order when the customer has given no phone at all", async () => {
+    const placeOrder = vi.fn(async () => placedOrder());
+
+    const result = await runTool(
+      TOOL_NAMES.CONFIRM_ORDER,
+      details,
+      context({ placeOrder, knownPhones: async () => [] }),
+    );
+
+    expect(placeOrder).not.toHaveBeenCalled();
+    expect(result.text).toContain("утасны дугаар");
+  });
+
+  it("orders on a phone the customer wrote, however they spaced it", async () => {
+    const placeOrder = vi.fn(async () => placedOrder());
+
+    await runTool(
+      TOOL_NAMES.CONFIRM_ORDER,
+      { ...details, phone: "+976 9911-9911" },
+      context({ placeOrder, knownPhones: async () => ["99119911"] }),
+    );
+
+    expect(placeOrder.mock.calls[0][0].phone).toBe("99119911");
   });
 
   it("will not order without an address", async () => {
@@ -767,6 +808,7 @@ describe("start_order", () => {
     expect(result.text).toContain("Хужирт саван — 3ш");
     expect(result.needsOrderDetails).toBe(true);
     expect(ORDER_DETAILS_ASK).toContain("Утасны дугаар");
+    expect(ORDER_DETAILS_ASK).toContain("заавал");
     expect(ORDER_DETAILS_ASK).toContain("Хүргэлтийн хаяг");
   });
 

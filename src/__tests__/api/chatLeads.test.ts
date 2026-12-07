@@ -4,13 +4,90 @@ import {
   createChatLead,
   extractName,
   extractPhone,
+  extractPhones,
   findOpenLead,
   isLeadComplete,
+  knownCustomerPhones,
   updateChatLead,
 } from "../../../api/chat/_lib/leads";
 
 beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
+});
+
+describe("extractPhones", () => {
+  it("finds every number in a message, normalised", () => {
+    expect(new Set(extractPhones("99119911, эсвэл +976 8811-8811"))).toEqual(new Set(["99119911", "88118811"]));
+  });
+
+  it("ignores quantities, prices and longer digit runs", () => {
+    expect(extractPhones("2 ширхэг, 25000₮, 123456789")).toEqual([]);
+  });
+
+  it("returns nothing for an empty message", () => {
+    expect(extractPhones("")).toEqual([]);
+  });
+});
+
+describe("knownCustomerPhones", () => {
+  function fakeDb({
+    messages = [] as Array<{ role: string; content: string }>,
+    leadPhone = "",
+    threadPhone = null as string | null,
+  } = {}) {
+    const messageDocs = [...messages].reverse().map((data) => ({ data: () => data }));
+    return {
+      collection: (name: string) => {
+        if (name === "chat_leads") {
+          const query = {
+            where: () => query,
+            limit: () => query,
+            get: async () =>
+              leadPhone
+                ? { empty: false, docs: [{ id: "lead-1", data: () => ({ customerPhone: leadPhone }) }] }
+                : { empty: true, docs: [] },
+          };
+          return query;
+        }
+        return {
+          doc: () => ({
+            get: async () => ({ exists: true, data: () => ({ customerPhone: threadPhone }) }),
+            collection: () => {
+              const query = {
+                orderBy: () => query,
+                limit: () => query,
+                get: async () => ({ docs: messageDocs }),
+              };
+              return query;
+            },
+          }),
+        };
+      },
+    };
+  }
+
+  it("collects numbers from the customer's own messages only", async () => {
+    const phones = await knownCustomerPhones(
+      fakeDb({
+        messages: [
+          { role: "assistant", content: "Жишээ нь 77007700 гэж бичнэ үү" },
+          { role: "user", content: "Бат 9911 9911" },
+        ],
+      }),
+      "c1",
+    );
+
+    expect(phones).toEqual(["99119911"]);
+  });
+
+  it("includes the phone already on the open lead and on the thread", async () => {
+    const phones = await knownCustomerPhones(
+      fakeDb({ leadPhone: "88118811", threadPhone: "+976 95959595" }),
+      "c1",
+    );
+
+    expect(new Set(phones)).toEqual(new Set(["88118811", "95959595"]));
+  });
 });
 
 describe("extractPhone", () => {

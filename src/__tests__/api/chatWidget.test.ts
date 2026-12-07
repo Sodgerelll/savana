@@ -421,4 +421,17 @@ describe("POST /api/chat/widget", () => {
     const lead = [...fake.store.entries()].find(([key]) => key.startsWith("chat_leads/"))?.[1];
     expect(lead).toMatchObject({ type: "order", status: "new", customerPhone: "99119911" });
   });
+
+  it("raises no lead while the customer has not given a phone", async () => {
+    mocks.callGeminiAgent.mockResolvedValue({
+      text: null,
+      ...agentCall({ name: "start_order", args: { productName: "Хужирт саван", quantity: 2 } }),
+    });
+    const { res } = mockRes();
+    await handler(post({ sessionId: SESSION, message: "саван авъя" }), res);
+
+    const leads = [...fake.store.keys()].filter((key) => key.startsWith("chat_leads/"));
+    expect(leads).toHaveLength(0);
+    expect(fake.store.get("chat_conversations/widget_web_" + SESSION)?.pendingBasket).toHaveLength(1);
+  });
 });

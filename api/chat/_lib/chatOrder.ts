@@ -17,7 +17,7 @@ import { reserveOrderNumber } from '../../_lib/orderNumber.js';
 import { discountedPrice, type StorefrontContext } from './buildPrompt.js';
 import type { ChatChannel } from './conversation.js';
 import { findCatalogueProduct, resolveVariant } from './catalogueMatch.js';
-import { findOpenLead, updateChatLead } from './leads.js';
+import { clearPendingBasket, createChatLead, findOpenLead, readBasket, updateChatLead } from './leads.js';
 import {
   BelowDeliveryMinimumError,
   NothingToOrderError,
@@ -310,7 +310,11 @@ export async function placeChatOrder(
   details: { customerName: string; phone: string; address: string; note: string },
 ) {
   const open = await findOpenLead(db, conversation.id);
-  const rawItems = Array.isArray(open?.data.items) ? (open.data.items as any[]) : [];
+  // Without a lead the basket is still waiting on the thread for a phone, which
+  // the customer is giving right now.
+  const rawItems: any[] = open
+    ? (Array.isArray(open.data.items) ? (open.data.items as any[]) : [])
+    : await readBasket(db, conversation.id);
 
   if (rawItems.length === 0) {
     throw new NothingToOrderError('Захиалахыг хүссэн бүтээгдэхүүн бүртгэгдээгүй байна.');
@@ -328,14 +332,28 @@ export async function placeChatOrder(
 
   // Written before the order is attempted: if Bonum is unreachable the customer
   // still ends up in the admin's queue with everything needed to ring them back,
-  // rather than as a name and a product.
-  if (open) {
-    await updateChatLead(db, open.id, {
+  // rather than as a name and a product. Now that there is a phone, a basket
+  // that was waiting for one becomes the request.
+  let leadId: string | null = open?.id ?? null;
+  if (leadId) {
+    await updateChatLead(db, leadId, {
       customerName: details.customerName,
       customerPhone: details.phone,
       address: details.address,
       note: details.note,
     });
+  } else {
+    leadId = await createChatLead(db, {
+      type: 'order',
+      conversationId: conversation.id,
+      channel: conversation.channel,
+      customerName: details.customerName,
+      customerPhone: details.phone,
+      address: details.address,
+      note: details.note,
+      items: rawItems,
+    });
+    await clearPendingBasket(db, conversation.id);
   }
 
   const order = await createChatOrder(db, {
@@ -353,12 +371,10 @@ export async function placeChatOrder(
 
   // The lead has become an order, so it leaves the admin's queue — otherwise
   // the same request is processed twice, once from each screen.
-  if (open) {
-    await updateChatLead(db, open.id, {
-      status: 'converted',
-      convertedOrderId: order.id,
-    });
-  }
+  await updateChatLead(db, leadId, {
+    status: 'converted',
+    convertedOrderId: order.id,
+  });
 
   return { ...order, unmatched };
 }

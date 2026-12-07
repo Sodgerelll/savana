@@ -10,6 +10,7 @@ vi.mock("../../../api/chat/_lib/guards.js", () => ({ checkRateLimit: mocks.check
 
 import {
   isDueForNudge,
+  isPendingBasketDue,
   NUDGE_AFTER_MS,
   NUDGE_GIVE_UP_AFTER_MS,
   sweepStaleLeads,
@@ -276,5 +277,131 @@ describe("sweepStaleLeads", () => {
     const result = await sweepStaleLeads({ collection: () => failingQuery }, { token: "T", now: NOW });
 
     expect(result).toEqual({ scanned: 0, nudged: 0, skipped: 0 });
+  });
+});
+
+describe("waiting baskets (picked a product, no phone yet)", () => {
+  const due = new Date(NOW - NUDGE_AFTER_MS - 1000);
+
+  function thread(overrides: Record<string, unknown> = {}) {
+    return {
+      channel: "facebook",
+      externalUserId: "PSID-1",
+      status: "active",
+      pendingBasket: [{ productId: 1, name: "Саван", variant: null, quantity: 1 }],
+      pendingBasketAt: due,
+      lastMessageAt: due,
+      ...overrides,
+    };
+  }
+
+  /** Firestore stand-in: no leads, and the given conversations. */
+  function basketDb(threads: Array<Record<string, unknown>>) {
+    const stamped: Array<Record<string, unknown>> = [];
+    const messages: Array<Record<string, unknown>> = [];
+    const byId = new Map(threads.map((data, index) => [`c${index}`, data]));
+
+    const emptyQuery: Record<string, unknown> = {};
+    emptyQuery.where = () => emptyQuery;
+    emptyQuery.orderBy = () => emptyQuery;
+    emptyQuery.limit = () => emptyQuery;
+    emptyQuery.get = () => Promise.resolve({ docs: [] });
+
+    const threadQuery: Record<string, unknown> = {};
+    threadQuery.where = () => threadQuery;
+    threadQuery.orderBy = () => threadQuery;
+    threadQuery.limit = () => threadQuery;
+    threadQuery.get = () =>
+      Promise.resolve({
+        docs: [...byId.entries()].map(([id, data]) => ({
+          id,
+          data: () => data,
+          ref: {
+            set: (patch: Record<string, unknown>) => {
+              stamped.push(patch);
+              return Promise.resolve();
+            },
+          },
+        })),
+      });
+
+    return {
+      stamped,
+      messages,
+      db: {
+        collection: (path: string) => {
+          if (path === "chat_leads") return emptyQuery;
+          return {
+            ...threadQuery,
+            doc: (id: string) => ({
+              get: () => Promise.resolve({ exists: byId.has(id), data: () => byId.get(id) }),
+              collection: () => ({
+                doc: () => ({
+                  set: (data: Record<string, unknown>) => {
+                    messages.push(data);
+                    return Promise.resolve();
+                  },
+                }),
+              }),
+            }),
+          };
+        },
+      },
+    };
+  }
+
+  it("is due once the basket has waited and the customer has gone quiet", () => {
+    expect(isPendingBasketDue(thread(), NOW)).toBe(true);
+  });
+
+  it("is not due while the customer is still talking", () => {
+    expect(isPendingBasketDue(thread({ lastMessageAt: new Date(NOW - 60_000) }), NOW)).toBe(false);
+  });
+
+  it("is not due before the wait elapses", () => {
+    expect(isPendingBasketDue(thread({ pendingBasketAt: new Date(NOW - 60_000) }), NOW)).toBe(false);
+  });
+
+  it("gives up on a basket older than a day", () => {
+    const ancient = new Date(NOW - NUDGE_GIVE_UP_AFTER_MS - 1000);
+    expect(isPendingBasketDue(thread({ pendingBasketAt: ancient }), NOW)).toBe(false);
+  });
+
+  it("has nothing to chase once the basket is empty", () => {
+    expect(isPendingBasketDue(thread({ pendingBasket: null }), NOW)).toBe(false);
+    expect(isPendingBasketDue(thread({ pendingBasket: [] }), NOW)).toBe(false);
+  });
+
+  it("nudges a waiting basket only once", () => {
+    expect(isPendingBasketDue(thread({ pendingBasketFollowUpSentAt: new Date() }), NOW)).toBe(false);
+  });
+
+  it("sends the nudge, records it and stamps the thread", async () => {
+    const { db, stamped, messages } = basketDb([thread()]);
+
+    const result = await sweepStaleLeads(db, { token: "T", now: NOW });
+
+    expect(result.nudged).toBe(1);
+    expect(mocks.sendText).toHaveBeenCalledWith("T", "PSID-1", expect.stringContaining("утасны дугаараа"));
+    expect(messages[0]).toMatchObject({ role: "assistant", toolName: "follow_up" });
+    expect(stamped[0].pendingBasketFollowUpSentAt).toBeInstanceOf(Date);
+  });
+
+  it("never interrupts a thread an admin has taken over", async () => {
+    const { db } = basketDb([thread({ status: "admin_active" })]);
+
+    const result = await sweepStaleLeads(db, { token: "T", now: NOW });
+
+    expect(result.nudged).toBe(0);
+    expect(mocks.sendText).not.toHaveBeenCalled();
+  });
+
+  it("cannot reach a widget visitor, so it skips them", async () => {
+    const { db } = basketDb([thread({ channel: "widget" })]);
+
+    const result = await sweepStaleLeads(db, { token: "T", now: NOW });
+
+    expect(result.nudged).toBe(0);
+    expect(mocks.sendText).not.toHaveBeenCalled();
   });
 });

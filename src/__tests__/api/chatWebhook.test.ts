@@ -1389,7 +1389,9 @@ describe("lead capture", () => {
     fake.store.set("products/p1", { id: 1, name: "Хужирт саван", price: 25000, category: "soap" });
   });
 
-  it("raises a lead when the customer asks to order", async () => {
+  const THREAD = "chat_conversations/fb_PAGE-1_PSID-1";
+
+  it("raises no lead until the customer gives a phone; the basket waits on the thread", async () => {
     mocks.callGeminiAgent.mockResolvedValue({
       text: null,
       ...agentCall({ name: "start_order", args: { productName: "Хужирт саван", quantity: 2 } }),
@@ -1398,11 +1400,47 @@ describe("lead capture", () => {
 
     await handler({ method: "POST", body: messageEvent("хужирт саван 2 ширхэг авъя") }, res);
 
+    expect(leads()).toHaveLength(0);
+    expect(fake.store.get(THREAD)?.pendingBasket).toEqual([
+      { productId: 1, name: "Хужирт саван", variant: null, quantity: 2 },
+    ]);
+  });
+
+  it("raises the lead, basket and all, once the phone arrives", async () => {
+    mocks.callGeminiAgent.mockResolvedValue({
+      text: null,
+      ...agentCall({ name: "start_order", args: { productName: "Хужирт саван", quantity: 2 } }),
+    });
+    const { res } = mockRes();
+    await handler({ method: "POST", body: messageEvent("хужирт саван 2 ширхэг авъя", "m_1") }, res);
+
+    mocks.callGeminiAgent.mockResolvedValue({ text: "Баярлалаа", functionCall: null, functionCalls: [] });
+    await handler({ method: "POST", body: messageEvent("9911 9911", "m_2") }, res);
+
     expect(leads()).toHaveLength(1);
-    expect(leads()[0]).toMatchObject({ type: "order", status: "new", convertedOrderId: null });
+    expect(leads()[0]).toMatchObject({
+      type: "order",
+      status: "new",
+      convertedOrderId: null,
+      customerPhone: "99119911",
+    });
     expect(leads()[0].items).toEqual([
       { productId: 1, name: "Хужирт саван", variant: null, quantity: 2 },
     ]);
+    expect(fake.store.get(THREAD)?.pendingBasket).toBeNull();
+  });
+
+  it("raises the lead at once when the phone came with the order request", async () => {
+    mocks.callGeminiAgent.mockResolvedValue({
+      text: null,
+      ...agentCall({ name: "start_order", args: { productName: "Хужирт саван" } }),
+    });
+    const { res } = mockRes();
+
+    await handler({ method: "POST", body: messageEvent("хужирт саван авъя, 99119911") }, res);
+
+    expect(leads()).toHaveLength(1);
+    expect(leads()[0].customerPhone).toBe("99119911");
   });
 
   it("seeds the lead with the Messenger profile name", async () => {
@@ -1412,7 +1450,9 @@ describe("lead capture", () => {
     });
     const { res } = mockRes();
 
-    await handler({ method: "POST", body: messageEvent("авъя") }, res);
+    await handler({ method: "POST", body: messageEvent("авъя", "m_1") }, res);
+    mocks.callGeminiAgent.mockResolvedValue({ text: "За", functionCall: null, functionCalls: [] });
+    await handler({ method: "POST", body: messageEvent("99119911", "m_2") }, res);
 
     expect(leads()[0].customerName).toBe("Батбаяр");
   });
@@ -1445,13 +1485,35 @@ describe("lead capture", () => {
     expect(leads()[0].customerPhone).toBe("99119911");
   });
 
-  it("adds a second product to the same open lead instead of starting a new one", async () => {
+  it("keeps a basket built before the phone together in one lead", async () => {
     mocks.callGeminiAgent.mockResolvedValue({
       text: null,
       ...agentCall({ name: "start_order", args: { productName: "Саван" } }),
     });
     const { res } = mockRes();
     await handler({ method: "POST", body: messageEvent("саван авъя", "m_1") }, res);
+
+    mocks.callGeminiAgent.mockResolvedValue({
+      text: null,
+      ...agentCall({ name: "start_order", args: { productName: "Ванны давс", quantity: 3 } }),
+    });
+    await handler({ method: "POST", body: messageEvent("давс ч бас", "m_2") }, res);
+    expect(leads()).toHaveLength(0);
+
+    mocks.callGeminiAgent.mockResolvedValue({ text: "За", functionCall: null, functionCalls: [] });
+    await handler({ method: "POST", body: messageEvent("99119911", "m_3") }, res);
+
+    expect(leads()).toHaveLength(1);
+    expect(leads()[0].items).toHaveLength(2);
+  });
+
+  it("adds a second product to the same open lead instead of starting a new one", async () => {
+    mocks.callGeminiAgent.mockResolvedValue({
+      text: null,
+      ...agentCall({ name: "start_order", args: { productName: "Саван" } }),
+    });
+    const { res } = mockRes();
+    await handler({ method: "POST", body: messageEvent("саван авъя 99119911", "m_1") }, res);
 
     mocks.callGeminiAgent.mockResolvedValue({
       text: null,

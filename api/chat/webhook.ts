@@ -62,11 +62,14 @@ import { sweepStaleLeads } from './_lib/followUp.js';
 import { sweepPendingChatPayments } from './_lib/orderPaid.js';
 import { checkRateLimit, markEventProcessed, releaseEvent } from './_lib/guards.js';
 import {
-  createChatLead,
   extractName,
   extractPhone,
   findOpenLead,
   isLeadComplete,
+  knownCustomerPhones,
+  openLeadFromPendingBasket,
+  readBasket,
+  recordOrderBasket,
   updateChatLead,
 } from './_lib/leads.js';
 import { canAnswerOnChannel, loadChatSettings, type ServerChatSettings } from './_lib/settings.js';
@@ -494,7 +497,7 @@ async function replyToEvent(
         ? `[${postbackPayload}] ${text}`.trim()
         : text || (imageUrl ? '[зураг]' : ''),
     }),
-    text ? captureContactDetails(db, conversation.id, text) : Promise.resolve(),
+    text ? captureContactDetails(db, { ...conversation, channel }, text) : Promise.resolve(),
   ]);
 
   // Checked before the silence rule, which is the whole point: the customer is
@@ -544,17 +547,9 @@ async function replyToEvent(
       },
       // Read fresh each turn rather than carried in the conversation: the
       // customer may have added something from a carousel button since.
-      basket: async () => {
-        const open = await findOpenLead(db, conversation.id);
-        const items = Array.isArray(open?.data.items) ? (open.data.items as any[]) : [];
-        return items.map((item) => ({
-          productId: typeof item?.productId === 'number' ? item.productId : null,
-          name: String(item?.name ?? ''),
-          variant: typeof item?.variant === 'string' ? item.variant : null,
-          quantity: Math.max(1, Math.floor(Number(item?.quantity) || 1)),
-        }));
-      },
+      basket: () => readBasket(db, conversation.id),
       ownOrders: () => ordersForConversation(db, conversation.id),
+      knownPhones: () => knownCustomerPhones(db, conversation.id),
     };
 
     // A button press is an explicit instruction — run the tool directly instead
@@ -636,8 +631,7 @@ async function replyToEvent(
       // When the conversation itself says which step is next, say so rather than
       // leaving it to the model — it looped on step one often enough that
       // customers were sending their details twice.
-      const pending = await findOpenLead(db, conversation.id);
-      const pendingItems = Array.isArray(pending?.data.items) ? pending.data.items.length : 0;
+      const pendingItems = (await readBasket(db, conversation.id)).length;
       const forceTool =
         text && pendingItems > 0 && extractPhone(text) ? TOOL_NAMES.CONFIRM_ORDER : undefined;
 
@@ -771,9 +765,23 @@ async function resolveCustomerName(
  * Only ever adds what is still missing — a later message must not overwrite a
  * number the customer already confirmed.
  */
-async function captureContactDetails(db: any, conversationId: string, text: string): Promise<void> {
+async function captureContactDetails(
+  db: any,
+  conversation: { id: string; channel: ChatChannel; customerName: string | null },
+  text: string,
+): Promise<void> {
+  const conversationId = conversation.id;
   const open = await findOpenLead(db, conversationId);
   if (!open) {
+    // No request yet. If a basket is waiting and this message gives the phone,
+    // this is where the request comes into being.
+    const leadId = await openLeadFromPendingBasket(db, conversation, text);
+    if (leadId) {
+      await fillConversationContact(db, conversationId, {
+        customerName: extractName(text),
+        customerPhone: extractPhone(text),
+      });
+    }
     return;
   }
 
@@ -974,10 +982,8 @@ async function deliverOutcome(
 }
 
 /**
- * Raises — or tops up — the order lead for this conversation.
- *
- * One open lead per thread: a customer adding a second product should extend
- * the request an admin is about to process, not spawn a competing one.
+ * Records the customer's basket. The request (lead) itself is raised only once
+ * they have given a phone number — see recordOrderBasket.
  */
 async function recordOrderLead(
   db: any,
@@ -989,36 +995,16 @@ async function recordOrderLead(
     quantity: number;
   }>,
 ): Promise<void> {
-  const items = leads.map((lead) => ({
-    productId: lead.productId,
-    name: lead.productName,
-    variant: lead.variant,
-    quantity: lead.quantity,
-  }));
-
-  const open = await findOpenLead(db, conversation.id);
-  if (open) {
-    // Replaced, not appended. What arrives here is the whole basket as the
-    // customer was just shown it — already merged with what was set aside
-    // earlier — so appending would put every existing line in a second time.
-    await updateChatLead(db, open.id, { items });
-    return;
-  }
-
-  await createChatLead(db, {
-    type: 'order',
-    conversationId: conversation.id,
-    channel: conversation.channel,
-    // Messenger gives us a profile name; the customer may still supply their
-    // own, which captureContactDetails will not overwrite.
-    customerName: conversation.customerName ?? '',
-    customerPhone: '',
-    // Filled in as the customer supplies them; a lead raised the moment they
-    // pick a product has neither yet.
-    address: '',
-    note: '',
-    items,
-  });
+  await recordOrderBasket(
+    db,
+    conversation,
+    leads.map((lead) => ({
+      productId: lead.productId,
+      name: lead.productName,
+      variant: lead.variant,
+      quantity: lead.quantity,
+    })),
+  );
 }
 
 /** Order status lookup for the check_order tool. */
