@@ -235,10 +235,16 @@ function currentSource(): "admin" | "storefront" {
   return path.startsWith("/account") || path.startsWith("/admin") ? "admin" : "storefront";
 }
 
-/** Noise a browser raises that no code of ours can fix and no admin can act on. */
-function isIgnorable(message: string): boolean {
+/**
+ * Noise a browser raises that no code of ours can fix and no admin can act on. The stack is
+ * checked too: a wallet extension rejects with a plain message ("Failed to connect to
+ * MetaMask") and only its stack shows the rejection came from the extension's own script.
+ */
+export function isIgnorable(message: string, stack = ""): boolean {
   return (
     !message ||
+    /extension:\/\/|moz-extension|chrome-extension|safari-web-extension/i.test(stack) ||
+    /MetaMask/i.test(message) ||
     /ResizeObserver loop/i.test(message) ||
     /^Script error\.?$/i.test(message) ||
     /Loading chunk|Failed to fetch dynamically imported module|importing a module script failed/i.test(message) ||
@@ -274,7 +280,7 @@ export function installGlobalErrorReporting(): void {
 
   window.addEventListener("error", (event) => {
     const message = event.message || describe(event.error).message;
-    if (isIgnorable(message) || isForeignScript(event.filename)) return;
+    if (isIgnorable(message, describe(event.error).stack) || isForeignScript(event.filename)) return;
     reportClientError({
       source: currentSource(),
       action: "window/error",
@@ -285,8 +291,8 @@ export function installGlobalErrorReporting(): void {
   });
 
   window.addEventListener("unhandledrejection", (event) => {
-    const message = describe(event.reason).message;
-    if (isIgnorable(message)) return;
+    const { message, stack } = describe(event.reason);
+    if (isIgnorable(message, stack)) return;
     reportClientError({
       source: currentSource(),
       action: "window/unhandled-rejection",

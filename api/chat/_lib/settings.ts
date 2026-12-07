@@ -247,15 +247,36 @@ async function withPageToken(db: any, settings: ServerChatSettings): Promise<Ser
   };
 }
 
+/**
+ * The settings this instance last read successfully. When Firestore cannot be
+ * read (quota exhausted, a network blip) a warm instance keeps answering with
+ * them; the defaults have the bot switched off, so falling back to those turned
+ * a Firestore hiccup into a silent bot.
+ */
+let lastLoaded: ServerChatSettings | null = null;
+
 export async function loadChatSettings(db: any): Promise<ServerChatSettings> {
   try {
     const snapshot = await db.doc(CHAT_SETTINGS_PATH).get();
     const settings = applyFacebookEnv(deserializeServerChatSettings(snapshot.exists ? snapshot.data() : null));
-    return await withPageToken(db, settings);
+    lastLoaded = await withPageToken(db, settings);
+    return lastLoaded;
   } catch (err) {
-    await logError({ source: 'chat', action: 'chat/settings', message: 'load failed', error: err });
-    return applyFacebookEnv(DEFAULT_SERVER_CHAT_SETTINGS);
+    await logError({
+      source: 'chat',
+      action: 'chat/settings',
+      message: lastLoaded ? 'load failed, kept the last settings read' : 'load failed',
+      // With settings in hand the bot carries on; without them it goes quiet.
+      severity: lastLoaded ? 'warning' : 'error',
+      error: err,
+    });
+    return lastLoaded ?? applyFacebookEnv(DEFAULT_SERVER_CHAT_SETTINGS);
   }
+}
+
+/** For tests: forget the settings kept from an earlier load. */
+export function resetChatSettingsCache(): void {
+  lastLoaded = null;
 }
 
 /**

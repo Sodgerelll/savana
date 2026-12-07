@@ -11,6 +11,8 @@ import { lazy, type ComponentType, type LazyExoticComponent } from "react";
 const RELOAD_KEY = "savana:chunk-reload-at";
 /** A second failure this soon after a reload is not a stale build; let it surface. */
 const RELOAD_COOLDOWN_MS = 30_000;
+/** Set once this page has asked to be reloaded; it is on its way out. */
+let reloading = false;
 
 export function isChunkLoadError(error: unknown): boolean {
   const message = String((error as Error)?.message ?? error ?? "");
@@ -29,23 +31,41 @@ export function reloadForNewBuild(): boolean {
     // Storage blocked (private mode): without a guard a reload could loop, so don't.
     return false;
   }
+  reloading = true;
   window.location.reload();
   return true;
+}
+
+/**
+ * The loader `lazyWithReload` hands to React.lazy: the import, made safe for a stale build.
+ * Settles with the module, stays pending while the page reloads, or rejects.
+ */
+export function withReload<T>(factory: () => Promise<{ default: T }>): () => Promise<{ default: T }> {
+  // The page is going away; keep Suspense showing its fallback until it does.
+  const untilReload = () => new Promise<{ default: T }>(() => undefined);
+  return () =>
+    factory().then(
+      (module) => {
+        // installChunkReload cancels vite:preloadError to reload instead, and a cancelled
+        // preload error makes Vite resolve the import with undefined rather than throw.
+        // Handing that to React.lazy crashes the page ("reading 'default'") moments
+        // before the reload would have replaced it.
+        if (module) return module;
+        if (reloading || reloadForNewBuild()) return untilReload();
+        throw new Error("Failed to fetch dynamically imported module");
+      },
+      (error: unknown) => {
+        if (isChunkLoadError(error) && (reloading || reloadForNewBuild())) return untilReload();
+        throw error;
+      },
+    );
 }
 
 /** `React.lazy` that reloads onto the new build when its chunk has been deployed away. */
 export function lazyWithReload<T extends ComponentType<any>>( // eslint-disable-line @typescript-eslint/no-explicit-any
   factory: () => Promise<{ default: T }>,
 ): LazyExoticComponent<T> {
-  return lazy(() =>
-    factory().catch((error: unknown) => {
-      if (isChunkLoadError(error) && reloadForNewBuild()) {
-        // The page is going away; keep Suspense showing its fallback until it does.
-        return new Promise<{ default: T }>(() => undefined);
-      }
-      throw error;
-    }),
-  );
+  return lazy(withReload(factory));
 }
 
 /** Vite's own signal that a preloaded chunk or stylesheet failed to load. */

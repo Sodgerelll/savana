@@ -19,13 +19,35 @@ export type RunReport = (body: Record<string, unknown>) => Promise<unknown>;
 // resolves "today"/"7daysAgo" using the property's own configured timezone.
 const REPORT_TIMEZONE = 'Asia/Ulaanbaatar';
 
-function isoDateInTimezone(date: Date, timeZone: string): string {
-  return new Intl.DateTimeFormat('en-CA', {
+/** The calendar date it is now in `timeZone`, as numbers. */
+function datePartsInTimezone(date: Date, timeZone: string): { year: number; month: number; day: number } {
+  const [year, month, day] = new Intl.DateTimeFormat('en-CA', {
     timeZone,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
-  }).format(date);
+  })
+    .format(date)
+    .split('-')
+    .map(Number);
+  return { year, month, day };
+}
+
+/**
+ * The month and year ranges as GA4 relative dates ("NdaysAgo"), counted from the
+ * Ulaanbaatar calendar. Sent as fixed dates they broke whenever the property's own
+ * "today" was still yesterday — on the 1st, start_date came out after end_date and
+ * GA4 refused the whole report. Relative dates resolve in the same timezone as
+ * endDate 'today', so a range can never run backwards.
+ */
+function daysAgo(n: number): string {
+  return n <= 0 ? 'today' : `${n}daysAgo`;
+}
+
+export function periodStarts(now: Date): { monthStart: string; yearStart: string } {
+  const { year, month, day } = datePartsInTimezone(now, REPORT_TIMEZONE);
+  const dayOfYear = Math.round((Date.UTC(year, month - 1, day) - Date.UTC(year, 0, 1)) / 86_400_000);
+  return { monthStart: daysAgo(day - 1), yearStart: daysAgo(dayOfYear) };
 }
 
 function parseSessionCount(report: any, rangeName: string): number {
@@ -37,8 +59,7 @@ function parseSessionCount(report: any, rangeName: string): number {
 }
 
 export async function fetchSummary(run: RunReport, now: Date = new Date()): Promise<Summary> {
-  const monthStart = isoDateInTimezone(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)), REPORT_TIMEZONE);
-  const yearStart = isoDateInTimezone(new Date(Date.UTC(now.getUTCFullYear(), 0, 1)), REPORT_TIMEZONE);
+  const { monthStart, yearStart } = periodStarts(now);
 
   const report = await run({
     dateRanges: [

@@ -3,6 +3,7 @@ import {
   canAnswerOnChannel,
   facebookComesFromEnv,
   loadChatSettings,
+  resetChatSettingsCache,
 } from "../../../api/chat/_lib/settings";
 
 /**
@@ -47,6 +48,7 @@ const LEGACY_DOC = {
 };
 
 beforeEach(() => {
+  resetChatSettingsCache();
   for (const key of FACEBOOK_ENV) delete process.env[key];
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -151,6 +153,23 @@ describe("Facebook credentials from the environment", () => {
     expect(settings.facebook.pageAccessToken).toBe("env-token");
     // Defaults keep the master switch off, so a failed read cannot start the bot.
     expect(canAnswerOnChannel(settings, "facebook")).toBe(false);
+  });
+
+  it("keeps answering with the last settings read when Firestore stops answering", async () => {
+    process.env.FB_PAGE_ACCESS_TOKEN = "env-token";
+    await loadChatSettings(fakeDb({ isActive: true, botName: "Туслах" }));
+    const quotaExhausted = {
+      doc: () => ({
+        get: async () => {
+          throw new Error("8 RESOURCE_EXHAUSTED: Quota exceeded.");
+        },
+      }),
+    };
+
+    const settings = await loadChatSettings(quotaExhausted);
+
+    expect(settings.botName).toBe("Туслах");
+    expect(canAnswerOnChannel(settings, "facebook")).toBe(true);
   });
 
   it("ignores whitespace-only environment values", async () => {

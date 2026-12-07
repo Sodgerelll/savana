@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { isChunkLoadError } from "../../lib/chunkReload";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { isChunkLoadError, withReload } from "../../lib/chunkReload";
+import { isIgnorable } from "../../lib/errorLogs";
 import { isStockRefusal } from "../../pages/admin/adminHelpers";
 import { isExpiredInvoiceError } from "../../../api/chat/_lib/orderPaid";
 
@@ -39,5 +40,47 @@ describe("isExpiredInvoiceError", () => {
 
   it("does not hide other Bonum failures", () => {
     expect(isExpiredInvoiceError(new Error("Bonum GET /x failed: 500"))).toBe(false);
+  });
+});
+
+describe("withReload", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("passes a loaded module through", async () => {
+    const module = { default: () => null };
+    await expect(withReload(async () => module)()).resolves.toBe(module);
+  });
+
+  // Vite resolves the import with undefined once vite:preloadError is cancelled.
+  it("never hands React.lazy an undefined module", async () => {
+    // No reload possible: a chunk error the boundary shows as a stale build, not "reading 'default'".
+    const failed = withReload(async () => undefined as never)();
+    await expect(failed).rejects.toSatisfy(isChunkLoadError);
+
+    // Reload possible: stays pending while the page goes.
+    const reload = vi.fn();
+    vi.stubGlobal("window", { sessionStorage: { getItem: () => null, setItem: () => undefined }, location: { reload } });
+    let settled = false;
+    void withReload(async () => undefined as never)().then(
+      () => (settled = true),
+      () => (settled = true),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(settled).toBe(false);
+  });
+});
+
+describe("isIgnorable", () => {
+  it("drops a wallet extension's rejection, recognised by its stack", () => {
+    const stack = "i: Failed to connect to MetaMask\n    at Object.connect (chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn/scripts/inpage.js:9:5361)";
+    expect(isIgnorable("Failed to connect to MetaMask", stack)).toBe(true);
+    expect(isIgnorable("Something broke", "at x (chrome-extension://abc/inpage.js:1:1)")).toBe(true);
+  });
+
+  it("keeps our own failures", () => {
+    expect(isIgnorable("Cannot read properties of undefined (reading 'default')", "at ot (https://www.savana.mn/assets/vendor.js:1:4155)")).toBe(false);
   });
 });

@@ -856,6 +856,7 @@ async function answerImage(
   const systemPrompt = `${buildStorefrontPrompt(context, new Date())}\n${IMAGE_REPLY_RULES}`;
 
   let reply: string;
+  let handoverReason: string | null = null;
   try {
     reply = await callGemini({
       systemPrompt,
@@ -868,7 +869,15 @@ async function answerImage(
     });
   } catch (err) {
     await logError({ source: 'chat', action: 'chat/webhook', message: 'image reply failed', error: err });
-    reply = geminiErrorToUserMessage(err);
+    // As on the text path: a failure that is ours goes to a person. The photo
+    // path used to tell the customer staff would answer ("ажилтан… ☎️" on a
+    // safety refusal) without handing the thread over, so nobody ever did.
+    if (shouldEscalateAfterFailure(err)) {
+      reply = 'Уучлаарай, яг одоо хариулж чадахгүй байна. Ажилтан удахгүй хариу өгнө ☎️';
+      handoverReason = `Бот зурагт хариулж чадсангүй: ${(err as Error).message}`;
+    } else {
+      reply = geminiErrorToUserMessage(err);
+    }
   }
 
   // The same net the text path has. A photo turn builds its own prompt and so
@@ -891,6 +900,9 @@ async function answerImage(
 
   await sendText(token, senderId, reply);
   await appendMessage(db, conversation.id, { role: 'assistant', content: reply });
+  if (handoverReason) {
+    await setConversationStatus(db, conversation.id, 'handover', { handoverReason });
+  }
 }
 
 const IMAGE_REPLY_RULES = `
