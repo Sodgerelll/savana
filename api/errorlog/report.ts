@@ -36,8 +36,13 @@ function clientAddress(req: any): string {
 function overLimit(address: string, now: number): boolean {
   const entry = hits.get(address);
   if (!entry || now - entry.windowStart > WINDOW_MS) {
+    if (hits.size >= 2000) {
+      for (const [k, v] of hits) {
+        if (now - v.windowStart > WINDOW_MS) hits.delete(k);
+      }
+      if (hits.size >= 2000) hits.clear();
+    }
     hits.set(address, { windowStart: now, count: 1 });
-    if (hits.size > 2000) hits.clear();
     return false;
   }
   entry.count += 1;

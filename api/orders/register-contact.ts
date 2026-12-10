@@ -22,8 +22,8 @@ export default async function handler(req: any, res: any): Promise<void> {
     return;
   }
 
-  const { orderId } = (req.body ?? {}) as { orderId?: string };
-  if (!orderId || !orderId.trim()) {
+  const { orderId } = (req.body ?? {}) as { orderId?: unknown };
+  if (typeof orderId !== 'string' || !/^[A-Za-z0-9]{1,64}$/.test(orderId)) {
     res.status(400).json({ error: 'orderId is required' });
     return;
   }
