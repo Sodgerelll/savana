@@ -358,7 +358,7 @@ export default function FinancePage({ ctx }: { ctx: AdminCtx }) {
       await saveFinanceCategories(categoryDraft, user?.uid ?? "");
       setCategoryDraft(null);
     } catch (err: any) {
-      setCategoryError(err?.message ?? (mn ? "Алдаа гарлаа." : "An error occurred."));
+      setCategoryError(describeFirestoreError(err, mn));
     } finally {
       setCategorySaving(false);
     }
