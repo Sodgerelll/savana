@@ -13,6 +13,7 @@ import {
   type FinanceCategoryLists,
 } from "../../lib/accounting/financeCategories";
 import { computeDiscountStats } from "../../lib/discountStats";
+import { describeFirestoreError } from "../../lib/firestoreErrors";
 
 /** Manual financeEntries record or a display-only row derived from the journal. */
 type LedgerRow = (FinanceEntryRecord & { auto?: undefined }) | AutoFinanceEntry;
@@ -270,7 +271,7 @@ export default function FinancePage({ ctx }: { ctx: AdminCtx }) {
       }
       setEntryModal(null);
     } catch (err: any) {
-      setModalError(err?.message ?? (mn ? "Алдаа гарлаа." : "An error occurred."));
+      setModalError(describeFirestoreError(err, mn));
     } finally {
       setModalSaving(false);
     }
@@ -428,7 +429,7 @@ export default function FinancePage({ ctx }: { ctx: AdminCtx }) {
       }
       setRecurringForm(null);
     } catch (err: any) {
-      setRecurringError(err?.message ?? (mn ? "Алдаа гарлаа." : "An error occurred."));
+      setRecurringError(describeFirestoreError(err, mn));
     } finally {
       setRecurringSaving(false);
     }
